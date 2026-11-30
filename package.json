@@ -3,10 +3,26 @@
     "three": "^0.178.0"
   },
   "devDependencies": {
+    "@types/three": "^0.178.1",
+    "ptd-cli": "github:GuestGD/ptd-cli",
+    "typescript": "^7.0.2",
     "vite": "^7.0.6"
   },
   "scripts": {
     "build": "vite build",
-    "deploy": "npx vite build --base=/threeSBML/ && xcopy /E /I dist ..\\deploy\\ && cd ..\\deploy && git add . && git commit -m \"deploy 0.2.2\" && git push origin gh-pages"
+    "deploy": "npx vite build --base=/threeSBML/ && xcopy /E /I dist ..\\deploy\\ && cd ..\\deploy && git add . && git commit -m \"deploy 0.2.2\" && git push origin gh-pages",
+    "typecheck": "tsc --noEmit"
+  },
+  "ptd": {
+    "include": [
+      "src",
+      "main.ts",
+      "package.json",
+      "README.md"
+    ],
+    "exclude": [
+      "src-tauri/icons"
+    ],
+    "output": "src.txt"
   }
 }

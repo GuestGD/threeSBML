@@ -1,20 +1,30 @@
 import * as THREE from "three";
-
-/**
- * @typedef {Object} GridOptions
- * @property {THREE.Vector3} [start=new THREE.Vector3(0,0,0)]
- * @property {THREE.Vector3} [spacing=new THREE.Vector3(600,0,600)]
- * @property {number} [columns=Math.ceil(Math.sqrt(count))]
- * @property {number} [scale=200]
- * @property {THREE.Euler} [rot=new THREE.Euler(-Math.PI/2,0,0)]
- */
+import type { GridOptions, LodUnitConfig, UnitsConfig } from "./types";
 
 const _playerPos = new THREE.Vector3();
 const _center = new THREE.Vector3();
 const _mat = new THREE.Matrix4();
 
+interface LodPair {
+  geometryId: number;
+  instanceId: number;
+}
+
+interface LodInfoUnit {
+  lodBase: Int32Array;
+  lodDist: Float32Array;
+  lodCount: number;
+  unitDist: Record<number, number>;
+}
+
 export class BatchedMeshLod extends THREE.BatchedMesh {
-  constructor(units, material) {
+  units: UnitsConfig;
+  lodPairs: Record<string, LodPair[]>;
+  mapIndex: Record<string, number>;
+  lodInfo: Record<string, LodInfoUnit>;
+  matrices: Record<string, Float32Array>;
+
+  constructor(units: UnitsConfig, material: THREE.Material) {
     const { maxInstances, maxVertices, maxIndices } = countCapacity(units);
 
     super(maxInstances, maxVertices, maxIndices, material);
@@ -34,11 +44,13 @@ export class BatchedMeshLod extends THREE.BatchedMesh {
 
     Object.entries(units).forEach(
       ([unitName, { geometries, instancesAmount = 0 }], unitIndex) => {
-        this.units[unitName].startVertex = vertexCursor;
-        this.units[unitName].unitTotalVertices = 0;
+        this.units[unitName]!.startVertex = vertexCursor;
+        this.units[unitName]!.unitTotalVertices = 0;
 
         this.lodPairs[unitName] = [];
         this.mapIndex[unitName] = unitIndex; // Initialize mapIndex for each unit
+
+        let unitTotalVertices = 0;
 
         for (let i = 0; i < instancesAmount; i++) {
           for (const geom of geometries) {
@@ -51,7 +63,7 @@ export class BatchedMeshLod extends THREE.BatchedMesh {
             });
 
             const vc = geom.attributes.position.count;
-            this.units[unitName].unitTotalVertices += vc;
+            unitTotalVertices += vc;
 
             unitIndexBuf.fill(unitIndex, vertexCursor, vertexCursor + vc);
 
@@ -69,6 +81,8 @@ export class BatchedMeshLod extends THREE.BatchedMesh {
             globalInstanceCursor += 1;
           }
         }
+
+        this.units[unitName]!.unitTotalVertices = unitTotalVertices;
       }
     );
 
@@ -89,11 +103,10 @@ export class BatchedMeshLod extends THREE.BatchedMesh {
       new THREE.BufferAttribute(instanceAmountBuf, 1, false)
     );
 
-    unitIndexBuf.needsUpdate = true;
-    instanceIndexBuf.needsUpdate = true;
-    mapIndexBuf.needsUpdate = true;
-    instanceAmountBuf.needsUpdate = true;
-
+    // FIX: needsUpdate belongs on the BufferAttribute, not on the TypedArray
+    this.geometry.attributes.unitIndex.needsUpdate = true;
+    this.geometry.attributes.instanceIndex.needsUpdate = true;
+    this.geometry.attributes.mapIndex.needsUpdate = true;
     /* ------------------------------------------------------------- */
     /* ------------------------------------------------------------- */
 
@@ -124,7 +137,7 @@ export class BatchedMeshLod extends THREE.BatchedMesh {
     this.material = material;
   }
 
-  update(camera) {
+  update(camera: THREE.Camera): void {
     const camPos = _playerPos.setFromMatrixPosition(camera.matrixWorld);
 
     for (const [
@@ -169,8 +182,11 @@ export class BatchedMeshLod extends THREE.BatchedMesh {
     this.computeBoundingBox();
     this.computeBoundingSphere();
   }
-
-  setMatrix(unitName, instanceIndex, matrix4) {
+  setMatrix(
+    unitName: string,
+    instanceIndex: number,
+    matrix4: THREE.Matrix4
+  ): THREE.Matrix4 | null {
     if (!this.matrices?.[unitName]) {
       console.error(`Unit ${unitName} does not exist.`);
       return null;
@@ -182,13 +198,14 @@ export class BatchedMeshLod extends THREE.BatchedMesh {
       console.error(
         `Instance index ${instanceIndex} is out of range for unit ${unitName}.`
       );
-      return;
+      return null;
     }
 
     matrix4.toArray(matrices, offset);
+    return matrix4;
   }
 
-  getMatrix(unitName, instanceIndex) {
+  getMatrix(unitName: string, instanceIndex: number): THREE.Matrix4 | null {
     if (!this.matrices?.[unitName]) {
       console.error(`Unit ${unitName} does not exist.`);
       return null;
@@ -200,7 +217,7 @@ export class BatchedMeshLod extends THREE.BatchedMesh {
       console.error(
         `Instance index ${instanceIndex} is out of range for unit ${unitName}.`
       );
-      return;
+      return null;
     }
 
     const matrix4 = new THREE.Matrix4();
@@ -208,47 +225,50 @@ export class BatchedMeshLod extends THREE.BatchedMesh {
     return matrix4.fromArray(this.matrices[unitName], instanceIndex * 16);
   }
 
-  setMapIndex(unitName, value) {
+  setMapIndex(unitName: string, value: number): void {
     if (!(unitName in this.mapIndex)) {
       console.error(`Unit ${unitName} does not exist.`);
       return;
     }
 
-    const unitStartVertex = this.units[unitName].startVertex;
-    const unitTotalVertices = this.units[unitName].unitTotalVertices;
+    const unitStartVertex = this.units[unitName]!.startVertex!;
+    const unitTotalVertices = this.units[unitName]!.unitTotalVertices!;
     const unitEndVertex = unitStartVertex + unitTotalVertices;
 
-    const mapIndexAttr = this.geometry.attributes.mapIndex.array;
+    const mapIndexAttr = this.geometry.attributes.mapIndex
+      .array as Uint8Array;
     mapIndexAttr.fill(value, unitStartVertex, unitEndVertex);
 
     this.geometry.attributes.mapIndex.needsUpdate = true;
     this.mapIndex[unitName] = value;
   }
 
-  getUnitInstancesAmount(unitName) {
+  getUnitInstancesAmount(unitName: string): number {
     if (!this.units[unitName]) {
       console.error(`Unit ${unitName} does not exist.`);
       return 0;
     }
 
-    return this.units[unitName].instancesAmount;
+    return this.units[unitName]!.instancesAmount;
   }
 
-  getUnitInstanceDistance(unitName, instanceIndex) {
-    if (!this.lodInfo?.[unitName].unitDist?.[instanceIndex]) {
+  getUnitInstanceDistance(
+    unitName: string,
+    instanceIndex: number
+  ): number | undefined {
+    if (!this.lodInfo?.[unitName]?.unitDist?.[instanceIndex]) {
       console.error(`Unit ${unitName} unitDist does not exist.`);
-      return;
+      return undefined;
     }
 
-    return this.lodInfo[unitName].unitDist[instanceIndex];
+    return this.lodInfo[unitName]!.unitDist[instanceIndex];
   }
-
   unitLookAt(
-    unitName,
-    instanceIndex = 0,
-    targetVector = new THREE.Vector3(0, 0, 0),
-    rotationOffset = Math.PI
-  ) {
+    unitName: string,
+    instanceIndex: number = 0,
+    targetVector: THREE.Vector3 = new THREE.Vector3(0, 0, 0),
+    rotationOffset: number = Math.PI
+  ): void {
     if (!unitName || !targetVector) {
       console.warn(
         "UnitLookAt error! Set unitName, instanceIndex and targetVector"
@@ -257,6 +277,7 @@ export class BatchedMeshLod extends THREE.BatchedMesh {
     }
 
     const matrix = this.getMatrix(unitName, instanceIndex);
+    if (!matrix) return;
 
     const position = new THREE.Vector3();
     const scale = new THREE.Vector3();
@@ -276,7 +297,9 @@ export class BatchedMeshLod extends THREE.BatchedMesh {
       new THREE.Vector3(0, 1, 0) // World up
     );
 
-    lookAtMatrix.multiply(new THREE.Matrix4().makeRotationY(rotationOffset));
+    lookAtMatrix.multiply(
+      new THREE.Matrix4().makeRotationY(rotationOffset)
+    );
 
     const lookQuaternion = new THREE.Quaternion().setFromRotationMatrix(
       lookAtMatrix
@@ -289,17 +312,17 @@ export class BatchedMeshLod extends THREE.BatchedMesh {
   }
 
   unitMoveTowards(
-    unitName,
-    instanceIndex,
-    targetVector,
-    lerpFactor,
-    stopDistance = 0,
-    rotateToTarget = false
-  ) {
+    unitName: string,
+    instanceIndex: number,
+    targetVector: THREE.Vector3,
+    lerpFactor: number,
+    stopDistance: number = 0,
+    rotateToTarget: boolean = false
+  ): void {
     if (!unitName || !targetVector) return;
 
     const dist = this.getUnitInstanceDistance(unitName, instanceIndex);
-    if (stopDistance > 0 && dist <= stopDistance) return;
+    if (stopDistance > 0 && dist !== undefined && dist <= stopDistance) return;
 
     const matrix = this.getMatrix(unitName, instanceIndex);
     if (!matrix) return;
@@ -338,16 +361,16 @@ export class BatchedMeshLod extends THREE.BatchedMesh {
   }
 
   /**
-   * @param {string} unitName
-   * @param {number} count
-   * @param {GridOptions} opts
+   * @param unitName
+   * @param count
+   * @param opts
    */
-  placeGrid(unitName, count, /** @type {GridOptions} */ opts = {}) {
-    const start = opts.start || new THREE.Vector3(0, 0, 0);
-    const spacing = opts.spacing || new THREE.Vector3(600, 0, 600);
-    const columns = opts.columns || Math.ceil(Math.sqrt(count));
-    const scale = opts.scale || 200;
-    const rot = opts.rot || new THREE.Euler(0, 0, 0);
+  placeGrid(unitName: string, count: number, opts: GridOptions = {}): void {
+    const start = opts.start ?? new THREE.Vector3(0, 0, 0);
+    const spacing = opts.spacing ?? new THREE.Vector3(600, 0, 600);
+    const columns = opts.columns ?? Math.ceil(Math.sqrt(count));
+    const scale = opts.scale ?? 200;
+    const rot = opts.rot ?? new THREE.Euler(0, 0, 0);
 
     const pos = new THREE.Vector3();
     const scl = new THREE.Vector3(scale, scale, scale);
@@ -370,7 +393,11 @@ export class BatchedMeshLod extends THREE.BatchedMesh {
   }
 }
 
-function countCapacity(units) {
+function countCapacity(units: UnitsConfig): {
+  maxInstances: number;
+  maxVertices: number;
+  maxIndices: number;
+} {
   let maxInstances = 0;
 
   for (const { geometries, instancesAmount = 0 } of Object.values(units)) {

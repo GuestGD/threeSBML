@@ -1,7 +1,16 @@
 import * as THREE from "three";
 
 class DebugInspector {
-  constructor(renderer, fontSize = 12) {
+  renderer!: THREE.WebGLRenderer;
+  fontSize!: number;
+  _lastTime!: number;
+  _frames!: number;
+  _fps!: number;
+  _memorySupport!: boolean;
+  _memory?: PerformanceMemory;
+  domElement!: HTMLDivElement;
+
+  constructor(renderer: THREE.WebGLRenderer, fontSize = 12) {
     if (!renderer || !(renderer instanceof THREE.WebGLRenderer)) {
       console.error("Invalid renderer provided to DrawCallsInspector.");
       return;
@@ -42,7 +51,7 @@ class DebugInspector {
     document.body.appendChild(this.domElement);
   }
 
-  update() {
+  update(): void {
     if (!this.renderer || !(this.renderer instanceof THREE.WebGLRenderer)) {
       console.error("Renderer is no longer valid.");
       return;
@@ -59,7 +68,7 @@ class DebugInspector {
 
     // --- Memory (MB) ---
     let ram = "N/A";
-    if (this._memorySupport) {
+    if (this._memorySupport && this._memory) {
       ram = (this._memory.usedJSHeapSize / 1048576).toFixed(1) + " MB";
     }
 

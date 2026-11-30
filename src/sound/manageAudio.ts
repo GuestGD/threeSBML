@@ -1,6 +1,6 @@
 import * as THREE from "three";
 
-const audioPaths = {
+const audioPaths: Record<string, string> = {
   soldierAttack: "assets/sounds/soldierAttack.mp3",
   mutantAttack: "assets/sounds/mutantAttack.mp3",
   zombieAttack: "assets/sounds/mutantAttack.mp3",
@@ -8,8 +8,15 @@ const audioPaths = {
 
 const sameAudioLimit = 4;
 
-export async function manageAudio(scene, camera) {
-  const audioSources = {};
+export interface AudioSources {
+  [key: string]: {
+    count: number;
+    src: THREE.PositionalAudio[];
+  };
+}
+
+export async function manageAudio(scene: THREE.Scene, camera: THREE.Camera): Promise<{ audioSources: AudioSources }> {
+  const audioSources: AudioSources = {};
 
   const audioLoader = new THREE.AudioLoader();
 
@@ -18,7 +25,7 @@ export async function manageAudio(scene, camera) {
 
   const loadPromises = Object.entries(audioPaths).map(([name, path]) => {
     return audioLoader.loadAsync(path).then((buffer) => {
-      const unitSourceArr = Array.from({ length: sameAudioLimit }, (e) => {
+      const unitSourceArr = Array.from({ length: sameAudioLimit }, (): THREE.PositionalAudio => {
         const audioSource = new THREE.PositionalAudio(listener);
 
         if (name.includes("soldier")) {
@@ -40,9 +47,7 @@ export async function manageAudio(scene, camera) {
         return audioSource;
       });
 
-      audioSources[name] = {};
-      audioSources[name].count = Number(0);
-      audioSources[name].src = unitSourceArr;
+      audioSources[name] = { count: 0, src: unitSourceArr };
     });
   });
 

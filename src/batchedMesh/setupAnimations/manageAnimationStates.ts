@@ -1,17 +1,19 @@
 import * as THREE from "three";
+import { SkinnedBatchMaterial } from "../threeSBML/SkinnedBatchMaterial";
+import { AnimationFrameEvent, DistanceStateEvent } from "../threeSBML/types";
 import lookAtCamera from "../behavior/lookAtCamera";
 import moveToCamera from "../behavior/moveToCamera";
 
 const dummyPosition = new THREE.Vector3();
 
 export function manageAnimationStates(
-  scene,
-  camera,
-  material,
-  instancesPerUnit,
-  audioSrc
-) {
-  const batchedMesh = material.batchedMesh;
+  scene: THREE.Scene,
+  camera: THREE.Camera,
+  material: SkinnedBatchMaterial,
+  instancesPerUnit: number,
+  audioSrc: Record<string, { count: number; src: THREE.PositionalAudio[] }>
+): void {
+  const batchedMesh = material.batchedMesh!;
 
   const distanceOffset = 100;
 
@@ -24,12 +26,12 @@ export function manageAnimationStates(
 
   const { src: soldierSrc, count: soldierCount } = audioSrc.soldierAttack;
 
-  material.createEvent("soldier", "soldierFire", 10, (e) => {
+  material.createEvent("soldier", "soldierFire", 10, (e: AnimationFrameEvent) => {
     const currentCount = audioSrc.soldierAttack.count;
     const unitSrc = soldierSrc[currentCount % soldierSrc.length];
     audioSrc.soldierAttack.count = (currentCount + 1) % soldierSrc.length;
 
-    const unitPosition = dummyPosition.setFromMatrixPosition(e.matrix);
+    const unitPosition = dummyPosition.setFromMatrixPosition(e.matrix!);
 
     unitSrc.position.copy(unitPosition);
     unitSrc.stop();
@@ -50,8 +52,8 @@ export function manageAnimationStates(
         },
       },
     },
-    (e) => {
-      lookAtCamera(batchedMesh, e.unitName, e.instanceId, camera, Math.PI);
+    (e: DistanceStateEvent) => {
+      lookAtCamera(batchedMesh!, e.unitName, e.instanceId, camera, Math.PI);
 
       if (e.animName.includes("Run")) {
         const targetPosition = camera.position;
@@ -83,7 +85,7 @@ export function manageAnimationStates(
         },
       },
     },
-    (e) => {
+    (e: DistanceStateEvent) => {
       if (e.animName.includes("Run")) {
         const targetPosition = camera.position;
 
@@ -124,7 +126,7 @@ export function manageAnimationStates(
 
   const { src: mutantSrc, count: mutantCount } = audioSrc.mutantAttack;
 
-  material.createEvent("mutant", "mutantPunch", 1, (e) => {
+  material.createEvent("mutant", "mutantPunch", 1, (e: AnimationFrameEvent) => {
     const currentCount = audioSrc.mutantAttack.count;
     const unitSrc = mutantSrc[currentCount % mutantSrc.length];
     audioSrc.mutantAttack.count = (currentCount + 1) % mutantSrc.length;
@@ -147,8 +149,8 @@ export function manageAnimationStates(
         },
       },
     },
-    (e) => {
-      lookAtCamera(batchedMesh, e.unitName, e.instanceId, camera, Math.PI);
+    (e: DistanceStateEvent) => {
+      lookAtCamera(batchedMesh!, e.unitName, e.instanceId, camera, Math.PI);
 
       if (e.animName.includes("Run")) {
         const targetPosition = camera.position.clone().add(mutantOffset);
@@ -179,7 +181,7 @@ export function manageAnimationStates(
         },
       },
     },
-    (e) => {
+    (e: DistanceStateEvent) => {
       if (e.animName.includes("Run")) {
         const targetPosition = camera.position.clone().add(mutantOffset);
 
@@ -208,7 +210,6 @@ export function manageAnimationStates(
       },
     },
   });
-
   // ==============================================
   //   Zombie animation states
   // ==============================================
@@ -220,7 +221,7 @@ export function manageAnimationStates(
 
   const { src: zombieSrc, count: zombieCount } = audioSrc.zombieAttack;
 
-  material.createEvent("zombie", "zombiePunch", 3, (e) => {
+  material.createEvent("zombie", "zombiePunch", 3, (e: AnimationFrameEvent) => {
     const currentCount = audioSrc.zombieAttack.count;
     const unitSrc = zombieSrc[currentCount % zombieSrc.length];
     audioSrc.zombieAttack.count = (currentCount + 1) % zombieSrc.length;
@@ -253,8 +254,8 @@ export function manageAnimationStates(
         },
       },
     },
-    (e) => {
-      lookAtCamera(batchedMesh, e.unitName, e.instanceId, camera, Math.PI);
+    (e: DistanceStateEvent) => {
+      lookAtCamera(batchedMesh!, e.unitName, e.instanceId, camera, Math.PI);
 
       if (e.animName.includes("Run")) {
         const targetPosition = camera.position.clone().add(zombieOffset);
@@ -286,7 +287,7 @@ export function manageAnimationStates(
         },
       },
     },
-    (e) => {
+    (e: DistanceStateEvent) => {
       if (e.animName.includes("Run")) {
         const targetPosition = camera.position.clone().add(zombieOffset);
 

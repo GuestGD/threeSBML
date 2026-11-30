@@ -1,12 +1,15 @@
+import { BatchedMeshLod } from "../threeSBML/BatchedMeshLod";
+import * as THREE from "three";
+
 export default function moveToCamera(
-  batchedMesh,
-  unitName,
-  instanceId,
-  targetPosition,
+  batchedMesh: BatchedMeshLod,
+  unitName: string,
+  instanceId: number | string,
+  targetPosition: THREE.Vector3,
   lerpFactor = 0.01,
   stopDistance = 0,
-  lookAtTarget
-) {
+  lookAtTarget?: boolean
+): void {
   if (!batchedMesh || !unitName || !targetPosition) {
     console.warn("lookAtCamera error! Set arguments!");
   }
@@ -19,10 +22,10 @@ export default function moveToCamera(
 
   batchedMesh.unitMoveTowards(
     unitName,
-    instanceId,
+    indexValue,
     targetPosition,
     lerpFactor,
     stopDistance,
-    lookAtTarget
+    lookAtTarget ?? false
   );
 }

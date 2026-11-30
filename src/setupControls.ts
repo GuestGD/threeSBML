@@ -1,23 +1,27 @@
-import { PointerLockControls } from "three/examples/jsm/Addons.js";
+import { PointerLockControls } from "three/examples/jsm/controls/PointerLockControls";
 import { JoyStick } from "./mobileControls/Joystick";
 import { MobileCameraRotator } from "./mobileControls/MobileCameraRotator";
 import { isMobile } from "./mobileControls/isMobile";
 import * as THREE from "three";
 
 const speed = 25;
-const keys = {};
-let joystick, joyData, cameraRotator, pointerLock, mobileDevice;
+const keys: Record<string, boolean> = {};
+let joystick: JoyStick | null = null;
+let joyData: { x: string; y: string; direction: string; isActive: boolean } | null = null;
+let cameraRotator: MobileCameraRotator | null = null;
+let pointerLock: PointerLockControls | null = null;
+let mobileDevice: boolean;
 
 // ==============================================
 //   FIRST SETUP
 // ==============================================
-export function setupControls(camera, renderer) {
+export function setupControls(camera: THREE.Camera, renderer: THREE.WebGLRenderer): void {
   mobileDevice = isMobile();
 
   pointerLock = new PointerLockControls(camera, renderer.domElement);
 
   document.body.onclick = () => {
-    pointerLock.lock();
+    pointerLock!.lock();
 
     if (mobileDevice) {
       document.body.requestFullscreen();
@@ -27,11 +31,11 @@ export function setupControls(camera, renderer) {
   /* ------------------------------------------------------------- */
   /* ------------------------------------------------------------- */
 
-  document.addEventListener("keydown", (e) => {
+  document.addEventListener("keydown", (e: KeyboardEvent) => {
     keys[e.code] = true;
   });
 
-  document.addEventListener("keyup", (e) => {
+  document.addEventListener("keyup", (e: KeyboardEvent) => {
     keys[e.code] = false;
   });
 
@@ -54,21 +58,19 @@ export function setupControls(camera, renderer) {
 
     cameraRotator = new MobileCameraRotator({
       camera: camera,
-      rotationArea: document.querySelector(".mobile-rotation-area"),
+      rotationArea: document.querySelector(".mobile-rotation-area") as HTMLElement,
       rotationSpeed: 0.01,
       inertiaFactor: 0.003,
       pitchLimit: Math.PI / 2,
       damping: 0.95,
     });
   }
-
-  return {};
 }
 
 // ==============================================
 //   UPDATE FUNCTION
 // ==============================================
-export function updateControls(scene) {
+export function updateControls(scene: THREE.Scene): void {
   if (!pointerLock) return;
 
   if (joystick) {

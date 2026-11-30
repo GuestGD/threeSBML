@@ -4,6 +4,7 @@ import { setupScene } from "./src/setupScene";
 import { updateControls } from "./src/setupControls";
 import { DebugInspector } from "./src/debug/DebugInspector";
 import "./src/styles/main.css";
+import type { SkinnedBatchMaterial } from "./src/batchedMesh/threeSBML/SkinnedBatchMaterial";
 
 const clock = new THREE.Clock();
 
@@ -24,7 +25,7 @@ function animate() {
 
   if (batchedEnemies) {
     batchedEnemies.update(camera);
-    batchedEnemies.material.updateAnimations(delta);
+    (batchedEnemies.material as SkinnedBatchMaterial).updateAnimations(delta);
   }
 
   renderer.render(scene, camera);

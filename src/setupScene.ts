@@ -6,8 +6,14 @@ import { createEnemies } from "./batchedMesh/createEnemies";
 import { isMobile } from "./mobileControls/isMobile";
 import { setupLilGui } from "./debug/setupLilGui";
 import { manageAudio } from "./sound/manageAudio";
+import { BatchedMeshLod } from "./batchedMesh/threeSBML/BatchedMeshLod";
 
-export async function setupScene() {
+export async function setupScene(): Promise<{
+  scene: THREE.Scene;
+  camera: THREE.PerspectiveCamera;
+  renderer: THREE.WebGLRenderer;
+  batchedEnemies: BatchedMeshLod;
+}> {
   // ==============================================
   //   SELECT ENEMIES AMOUNT FIRST
   // ==============================================
@@ -48,7 +54,7 @@ export async function setupScene() {
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   document.body.appendChild(renderer.domElement);
 
-  document.body.onresize = (e) => {
+  document.body.onresize = (e: Event) => {
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
 

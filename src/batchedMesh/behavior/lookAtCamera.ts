@@ -1,10 +1,13 @@
+import { BatchedMeshLod } from "../threeSBML/BatchedMeshLod";
+import * as THREE from "three";
+
 export default function lookAtCamera(
-  batchedMesh,
-  unitName,
-  instanceId,
-  camera,
-  rotation
-) {
+  batchedMesh: BatchedMeshLod,
+  unitName: string,
+  instanceId: number | string,
+  camera: THREE.Camera,
+  rotation: number
+): void {
   if (!batchedMesh || !unitName || !camera) {
     console.warn("lookAtCamera error! Set arguments!");
   }

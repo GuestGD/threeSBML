@@ -1,41 +1,42 @@
 import * as THREE from "three";
-import { BatchedMeshLod } from "./threeSBML/BatchedMeshLod.js";
-import { SkinnedBatchMaterial } from "./threeSBML/SkinnedBatchMaterial.js";
-import { manageAnimationStates } from "./setupAnimations/manageAnimationStates.js";
-import { loadKtx2 } from "../loaders/loadKtx2.js";
-import { loadGlb } from "../loaders/loadGlb.js";
-import { loadBinArray } from "../loaders/loadBinArray.js";
-import setAnimations from "./setupAnimations/setAnimations.js";
+import { BatchedMeshLod } from "./threeSBML/BatchedMeshLod";
+import { SkinnedBatchMaterial } from "./threeSBML/SkinnedBatchMaterial";
+import { manageAnimationStates } from "./setupAnimations/manageAnimationStates";
+import { loadKtx2 } from "../loaders/loadKtx2";
+import { loadGlb } from "../loaders/loadGlb";
+import { loadBinArray } from "../loaders/loadBinArray";
+import setAnimations from "./setupAnimations/setAnimations";
+import type { UnitAnimationInput } from "./threeSBML/types";
 
-const glbLoaded = {};
-const ktxLoaded = {};
-const skinnedMeshesLods = {};
-const unitsData = {};
+const glbLoaded: Record<string, THREE.Group> = {};
+const ktxLoaded: Record<string, THREE.Texture> = {};
+const skinnedMeshesLods: Record<string, THREE.SkinnedMesh[]> = {};
+const unitsData: Record<string, UnitAnimationInput> = {};
 const animLodDistance = new THREE.Vector2(8000, 15000);
 const geometryLodDistances = [2000, 4000, 7000, 20000];
 
 export async function createEnemies(
-  scene,
-  renderer,
-  camera,
-  instancesPerUnit,
-  audioSources
-) {
+  scene: THREE.Scene,
+  renderer: THREE.WebGLRenderer,
+  camera: THREE.Camera,
+  instancesPerUnit: number,
+  audioSources: Record<string, { count: number; src: THREE.PositionalAudio[] }>
+): Promise<{ batchedEnemies: BatchedMeshLod }> {
   // ==============================================
   //   MAPS and GEOMETRY PREPARING
   // ==============================================
 
-  const glbPaths = {
+  const glbPaths: Record<string, string> = {
     soldier: "assets/enemies/soldier.glb",
     mutant: "assets/enemies/mutant.glb",
     zombie: "assets/enemies/zombie.glb",
   };
 
-  const mapsPaths = {
+  const mapsPaths: Record<string, string> = {
     enemiesDiffArray: "assets/enemies/enemiesDiffArray.ktx2",
   };
 
-  const matricesPaths = {
+  const matricesPaths: Record<string, string> = {
     soldier: "assets/binClips/soldier_animations.bin",
     mutant: "assets/binClips/mutant_animations.bin",
     zombie: "assets/binClips/zombie_animations.bin",
@@ -55,9 +56,9 @@ export async function createEnemies(
   );
 
   Object.entries(glbLoaded).forEach(([groupName, groupObj]) => {
-    groupObj.traverse((child) => {
-      if (child.isSkinnedMesh) {
-        skinnedMeshesLods[groupName].push(child);
+    groupObj.traverse((child: THREE.Object3D) => {
+      if ((child as THREE.SkinnedMesh).isSkinnedMesh) {
+        skinnedMeshesLods[groupName].push(child as THREE.SkinnedMesh);
       }
     });
   });
@@ -68,15 +69,15 @@ export async function createEnemies(
 
   await Promise.all(
     Object.entries(matricesPaths).map(async ([unitName, path]) => {
-      unitsData[unitName] = {};
+      unitsData[unitName] = {} as UnitAnimationInput;
       unitsData[unitName].rawMatrices = await loadBinArray(path);
       unitsData[unitName].instancesAmount = instancesPerUnit;
     })
   );
 
   Object.entries(skinnedMeshesLods).forEach(([unitName, unitGeometry]) => {
-    unitsData[unitName].bonesAmount = unitGeometry[0].skeleton.bones.length;
-    unitsData[unitName].boneInverses = unitGeometry[0].skeleton.boneInverses;
+    unitsData[unitName]!.bonesAmount = unitGeometry[0].skeleton.bones.length;
+    unitsData[unitName]!.boneInverses = unitGeometry[0].skeleton.boneInverses;
   });
 
   // ==============================================
@@ -141,7 +142,7 @@ export async function createEnemies(
     material
   );
 
-  batchedEnemies.setMapIndex("soldier", 0.0); // OPTIONAL - INDEX OF KTX2 ARRAY TEXTURE IS USED BY DEFAULT
+  batchedEnemies.setMapIndex("soldier", 0.0);
   batchedEnemies.setMapIndex("mutant", 1.0);
   batchedEnemies.setMapIndex("zombie", 2.0);
 

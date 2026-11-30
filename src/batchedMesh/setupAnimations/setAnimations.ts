@@ -1,9 +1,11 @@
-export default function setAnimations(material) {
+import { SkinnedBatchMaterial } from "../threeSBML/SkinnedBatchMaterial";
+
+export default function setAnimations(material: SkinnedBatchMaterial): void {
   // ==============================================
   //   Soldier animations
   // ==============================================
 
-  //Main animations
+  // Main animations
   material.setAnimationFrames("soldier", "soldierRest", 0, 0, 30);
   material.setAnimationFrames("soldier", "soldierFire", 1, 27, 30);
   material.setAnimationFrames("soldier", "soldierIdle", 28, 71, 30);
@@ -76,7 +78,7 @@ export default function setAnimations(material) {
   //   Mutant animations
   // ==============================================
 
-  //Main animations
+  // Main animations
   material.setAnimationFrames("mutant", "mutantRest", 0, 0, 30);
   material.setAnimationFrames("mutant", "mutantDance", 1, 82, 30);
   material.setAnimationFrames("mutant", "mutantPunch", 83, 94, 30);
@@ -149,7 +151,7 @@ export default function setAnimations(material) {
   //   Zombie animations
   // ==============================================
 
-  //Main animations
+  // Main animations
   material.setAnimationFrames("zombie", "zombieRest", 0, 0, 30);
   material.setAnimationFrames("zombie", "zombieIdle", 1, 54, 30);
   material.setAnimationFrames("zombie", "zombiePunch", 55, 81, 30);

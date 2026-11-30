@@ -1,9 +1,14 @@
 import GUI from "three/examples/jsm/libs/lil-gui.module.min.js";
 import { isMobile } from "../mobileControls/isMobile";
 
-export async function setupLilGui() {
+interface LilGuiParams {
+  enemiesAmount: number;
+  pixelRatio: number;
+}
+
+export async function setupLilGui(): Promise<{ instancesPerUnit: number; pixelRatio: number }> {
   const mobileDevice = isMobile();
-  const params = { enemiesAmount: 20, pixelRatio: 1.3 };
+  const params: LilGuiParams = { enemiesAmount: 20, pixelRatio: 1.3 };
   const gui = new GUI().title("Scene setup");
 
   const dom = gui.domElement;
@@ -24,7 +29,7 @@ export async function setupLilGui() {
       .name("Pixel ratio");
   }
 
-  await new Promise((resolve) => {
+  await new Promise<void>((resolve) => {
     const btn = gui
       .add({ Confirm: resolve }, "Confirm")
       .name("Confirm & build");
