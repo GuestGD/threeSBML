@@ -5,110 +5,110 @@ const _playerPos = new THREE.Vector3();
 const _center = new THREE.Vector3();
 const _mat = new THREE.Matrix4();
 
-interface LodPair {
-  geometryId: number;
-  instanceId: number;
-}
-
 interface LodInfoUnit {
-  lodBase: Int32Array;
   lodDist: Float32Array;
+  lodDistSq: Float32Array;
   lodCount: number;
   unitDist: Record<number, number>;
 }
 
+// Meta texture is packed 128 texels per row: texel x = id & 127, y = id >> 7
+const META_TEX_WIDTH = 128;
+
 export class BatchedMeshLod extends THREE.BatchedMesh {
   units: UnitsConfig;
-  lodPairs: Record<string, LodPair[]>;
   mapIndex: Record<string, number>;
   lodInfo: Record<string, LodInfoUnit>;
   matrices: Record<string, Float32Array>;
+  lodGeoIds: Record<string, number[]>; // unitName -> [geometryId per LOD]
+  instanceIds: Record<string, number[]>; // unitName -> [global instance id per local index]
+  instanceMetaTexture: THREE.DataTexture;
+  instanceLastLod: Int8Array; // per global instance id, -1 = uninitialized
+  instanceMatrixDirty: Uint8Array; // per global instance id
 
   constructor(units: UnitsConfig, material: THREE.Material) {
     const { maxInstances, maxVertices, maxIndices } = countCapacity(units);
 
     super(maxInstances, maxVertices, maxIndices, material);
 
-    // This is used to set attributes per all lods of one unit easily. Global buffer (one Float32 for all vertices)
-    const unitIndexBuf = new Uint8Array(maxVertices);
-    const instanceIndexBuf = new Uint16Array(maxVertices);
-    const mapIndexBuf = new Uint8Array(maxVertices);
-    const instanceAmountBuf = new Uint16Array(maxVertices);
-
-    let vertexCursor = 0;
-    let globalInstanceCursor = 0;
-
     this.units = units;
-    this.lodPairs = {};
+    this.lodGeoIds = {};
+    this.instanceIds = {};
     this.mapIndex = {};
 
     Object.entries(units).forEach(
       ([unitName, { geometries, instancesAmount = 0 }], unitIndex) => {
-        this.units[unitName]!.startVertex = vertexCursor;
         this.units[unitName]!.unitTotalVertices = 0;
 
-        this.lodPairs[unitName] = [];
-        this.mapIndex[unitName] = unitIndex; // Initialize mapIndex for each unit
+        this.lodGeoIds[unitName] = [];
+        this.instanceIds[unitName] = [];
+        this.mapIndex[unitName] = unitIndex; // default map index for the unit
 
         let unitTotalVertices = 0;
 
-        for (let i = 0; i < instancesAmount; i++) {
-          for (const geom of geometries) {
-            const cloned = geom.clone(); // IMPORTANT: clone
-            const geomId = this.addGeometry(cloned);
-            const instId = this.addInstance(geomId);
-            this.lodPairs[unitName].push({
-              geometryId: geomId,
-              instanceId: instId,
-            });
-
-            const vc = geom.attributes.position.count;
-            unitTotalVertices += vc;
-
-            unitIndexBuf.fill(unitIndex, vertexCursor, vertexCursor + vc);
-
-            instanceIndexBuf.fill(i, vertexCursor, vertexCursor + vc);
-
-            mapIndexBuf.fill(unitIndex, vertexCursor, vertexCursor + vc);
-
-            instanceAmountBuf.fill(
-              instancesAmount,
-              vertexCursor,
-              vertexCursor + vc
-            );
-
-            vertexCursor += vc;
-            globalInstanceCursor += 1;
+        // 1 geometry per LOD (no clones). Every LOD geometry is added exactly once.
+        for (const geom of geometries) {
+          if (geom.boundingSphere === null) {
+            geom.computeBoundingSphere(); // required for per-object frustum culling
           }
+          const geomId = this.addGeometry(geom);
+          this.lodGeoIds[unitName].push(geomId);
+          unitTotalVertices += geom.attributes.position.count;
         }
 
         this.units[unitName]!.unitTotalVertices = unitTotalVertices;
+
+        // Honest instancing: exactly 1 instance per enemy, starting on LOD 0.
+        for (let i = 0; i < instancesAmount; i++) {
+          const instId = this.addInstance(this.lodGeoIds[unitName]![0]);
+          this.instanceIds[unitName]!.push(instId);
+        }
       }
     );
 
-    this.geometry.setAttribute(
-      "unitIndex",
-      new THREE.BufferAttribute(unitIndexBuf, 1, false)
-    );
-    this.geometry.setAttribute(
-      "instanceIndex",
-      new THREE.BufferAttribute(instanceIndexBuf, 1, false)
-    );
-    this.geometry.setAttribute(
-      "mapIndex",
-      new THREE.BufferAttribute(mapIndexBuf, 1, false)
-    );
-    this.geometry.setAttribute(
-      "instancesAmount",
-      new THREE.BufferAttribute(instanceAmountBuf, 1, false)
+    // Per-vertex instance attributes removed.
+    // Per-instance data (unitIndex, mapIndex, globalManageRow, localInstanceId)
+    // is now read from the instanceMetaTexture DataTexture in the vertex shader
+    // via getIndirectIndex(gl_DrawID).
+
+    // Compact 2D packed instance meta texture (DataTexture).
+    // Layout per instance (texel): R = unitIndex, G = mapIndex,
+    // B = globalManageRow (row in instanceManageTexture), A = localInstanceId.
+    const width = META_TEX_WIDTH;
+    const height = Math.max(1, Math.ceil(maxInstances / width));
+    const metaArr = new Float32Array(width * height * 4);
+
+    let globalManageRow = 0;
+    Object.entries(units).forEach(
+      ([unitName, { instancesAmount = 0 }], unitIndex) => {
+        const instIds = this.instanceIds[unitName]!;
+        for (let i = 0; i < instancesAmount; i++) {
+          const instId = instIds[i];
+          const x = instId & 127;
+          const y = instId >> 7;
+          const offset = (y * width + x) * 4;
+          metaArr[offset + 0] = unitIndex; // R: unitIndex
+          metaArr[offset + 1] = unitIndex; // G: mapIndex (default)
+          metaArr[offset + 2] = globalManageRow; // B: globalManageRow
+          metaArr[offset + 3] = i; // A: localInstanceId
+          globalManageRow += 1;
+        }
+      }
     );
 
-    // FIX: needsUpdate belongs on the BufferAttribute, not on the TypedArray
-    this.geometry.attributes.unitIndex.needsUpdate = true;
-    this.geometry.attributes.instanceIndex.needsUpdate = true;
-    this.geometry.attributes.mapIndex.needsUpdate = true;
-    /* ------------------------------------------------------------- */
-    /* ------------------------------------------------------------- */
+    const instanceMetaTexture = new THREE.DataTexture(
+      metaArr,
+      width,
+      height,
+      THREE.RGBAFormat,
+      THREE.FloatType
+    );
+    instanceMetaTexture.needsUpdate = true;
+    instanceMetaTexture.flipY = false;
+    instanceMetaTexture.minFilter = THREE.NearestFilter;
+    instanceMetaTexture.magFilter = THREE.NearestFilter;
+    instanceMetaTexture.generateMipmaps = false;
+    this.instanceMetaTexture = instanceMetaTexture;
 
     this.lodInfo = {};
 
@@ -117,16 +117,21 @@ export class BatchedMeshLod extends THREE.BatchedMesh {
     )) {
       const lodCount = distLod.length + 1;
       this.lodInfo[unitName] = {
-        lodBase: new Int32Array(instancesAmount), // base index for each instance - the same for all lods
-        lodDist: new Float32Array(distLod), // distance thresholds
+        lodDist: new Float32Array(distLod),
+        lodDistSq: new Float32Array(distLod.map((d) => d * d)),
         lodCount,
         unitDist: {},
       };
 
       for (let i = 0; i < instancesAmount; i++) {
-        this.lodInfo[unitName].lodBase[i] = i * lodCount;
+        this.lodInfo[unitName]!.unitDist[i] = 0;
       }
     }
+
+    // Per-instance LOD and matrix dirty flags (indexed by global instance id)
+    this.instanceLastLod = new Int8Array(maxInstances);
+    this.instanceLastLod.fill(-1);
+    this.instanceMatrixDirty = new Uint8Array(maxInstances);
 
     this.matrices = {};
 
@@ -134,7 +139,10 @@ export class BatchedMeshLod extends THREE.BatchedMesh {
       this.matrices[unitName] = new Float32Array(instancesAmount * 16);
     }
 
-    this.material = material;
+    // One bounding sphere for the whole batch so object-level frustum culling
+    // never discards the batch. Per-instance culling is still performed by
+    // perObjectFrustumCulled using each base geometry's bounding sphere.
+    this.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 100000);
   }
 
   update(camera: THREE.Camera): void {
@@ -142,45 +150,45 @@ export class BatchedMeshLod extends THREE.BatchedMesh {
 
     for (const [
       unitName,
-      { lodBase, lodDist, lodCount, unitDist },
+      { lodDist, lodDistSq, unitDist },
     ] of Object.entries(this.lodInfo)) {
       const matrices = this.matrices[unitName];
-      const pairs = this.lodPairs[unitName];
+      const instIds = this.instanceIds[unitName];
+      const lodGeo = this.lodGeoIds[unitName];
 
-      for (let i = 0; i < lodBase.length; i++) {
+      for (let i = 0; i < instIds.length; i++) {
+        const instId = instIds[i];
+
         // 1. read matrix
         _mat.fromArray(matrices, i * 16);
 
-        // 2. distance check
+        // 2. squared distance to camera (avoid Math.sqrt per instance here)
         const instancePos = _center.setFromMatrixPosition(_mat);
+        const distSq = camPos.distanceToSquared(instancePos);
 
-        const dist = camPos.distanceTo(instancePos);
-
-        // 3. pick LoD
+        // 3. pick LoD using precomputed squared thresholds
         let lod = 0;
-        while (lod < lodDist.length && dist > lodDist[lod]) lod++;
+        while (lod < lodDist.length && distSq > lodDistSq[lod]) lod++;
 
-        // 4. absolute index in pairs array
-        const absIndex = lodBase[i] + lod;
-
-        // 5. set matrix for the chosen LoD instance
-        const { instanceId } = pairs[absIndex];
-        this.setMatrixAt(instanceId, _mat);
-
-        unitDist[i] = dist; // Update every unit current distance
-
-        // 6. hide the rest
-        for (let l = 0; l < lodCount; l++) {
-          const other = pairs[lodBase[i] + l].instanceId;
-          this.setVisibleAt(other, l === lod);
+        // 4. switch geometry only when the LoD changes
+        if (lod !== this.instanceLastLod[instId]) {
+          this.setGeometryIdAt(instId, lodGeo[lod]!);
+          this.instanceLastLod[instId] = lod;
         }
+
+        // 5. upload matrix only when it was marked dirty by setMatrix()
+        if (this.instanceMatrixDirty[instId] === 1) {
+          this.setMatrixAt(instId, _mat);
+          this.instanceMatrixDirty[instId] = 0;
+        }
+
+        // Real distance kept for the external API
+        // (AnimationStateEvent.distance, getUnitInstanceDistance, stopDistance).
+        unitDist[i] = Math.sqrt(distSq);
       }
     }
 
     this.updateMatrixWorld(true);
-
-    this.computeBoundingBox();
-    this.computeBoundingSphere();
   }
   setMatrix(
     unitName: string,
@@ -202,6 +210,10 @@ export class BatchedMeshLod extends THREE.BatchedMesh {
     }
 
     matrix4.toArray(matrices, offset);
+
+    const instId = this.instanceIds[unitName]![instanceIndex];
+    this.instanceMatrixDirty[instId] = 1;
+
     return matrix4;
   }
 
@@ -231,15 +243,19 @@ export class BatchedMeshLod extends THREE.BatchedMesh {
       return;
     }
 
-    const unitStartVertex = this.units[unitName]!.startVertex!;
-    const unitTotalVertices = this.units[unitName]!.unitTotalVertices!;
-    const unitEndVertex = unitStartVertex + unitTotalVertices;
+    const instIds = this.instanceIds[unitName];
+    const data = this.instanceMetaTexture.image.data as Float32Array;
+    const width = this.instanceMetaTexture.image.width;
 
-    const mapIndexAttr = this.geometry.attributes.mapIndex
-      .array as Uint8Array;
-    mapIndexAttr.fill(value, unitStartVertex, unitEndVertex);
+    for (let i = 0; i < instIds.length; i++) {
+      const instId = instIds[i];
+      const x = instId & 127;
+      const y = instId >> 7;
+      const offset = (y * width + x) * 4 + 1; // G channel
+      data[offset] = value;
+    }
 
-    this.geometry.attributes.mapIndex.needsUpdate = true;
+    this.instanceMetaTexture.needsUpdate = true;
     this.mapIndex[unitName] = value;
   }
 
@@ -399,18 +415,16 @@ function countCapacity(units: UnitsConfig): {
   maxIndices: number;
 } {
   let maxInstances = 0;
-
-  for (const { geometries, instancesAmount = 0 } of Object.values(units)) {
-    maxInstances += instancesAmount * geometries.length;
-  }
-
-  // sum vertices & indices across all clones
   let maxVertices = 0;
   let maxIndices = 0;
+
   for (const { geometries, instancesAmount = 0 } of Object.values(units)) {
+    // exactly 1 instance per enemy
+    maxInstances += instancesAmount;
+
     for (const geo of geometries) {
-      maxVertices += geo.attributes.position.count * instancesAmount;
-      maxIndices += (geo.index?.count ?? 0) * instancesAmount;
+      maxVertices += geo.attributes.position.count;
+      maxIndices += geo.index?.count ?? 0;
     }
   }
 

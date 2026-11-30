@@ -37,6 +37,7 @@ export class SkinnedBatchMaterial extends THREE.MeshStandardMaterial {
   defines: Record<string, unknown>;
   instanceManageTexture: THREE.DataTexture | null;
   instanceManageArr: Float32Array | null;
+  instanceMetaTexture: THREE.DataTexture | null;
   materialData: Record<string, MaterialDataUnit>;
   frameEvents: Record<string, (e: AnimationFrameEvent) => void>;
   _transitionEvents: Record<string, (e: AnimationFrameEvent) => void>;
@@ -70,6 +71,7 @@ export class SkinnedBatchMaterial extends THREE.MeshStandardMaterial {
 
     this.instanceManageTexture = null;
     this.instanceManageArr = null;
+    this.instanceMetaTexture = null;
 
     this.materialData = {};
 
@@ -271,10 +273,7 @@ export class SkinnedBatchMaterial extends THREE.MeshStandardMaterial {
         
         attribute vec4 skinIndex;
         attribute vec4 skinWeight;
-        attribute highp float unitIndex;
-        attribute float instanceIndex;
-        attribute float mapIndex;
-        attribute float instancesAmount;
+        uniform sampler2D instanceMetaTexture;
         varying float vMapIndex;
         varying vec2 vUv;
       `;
@@ -410,6 +409,9 @@ export class SkinnedBatchMaterial extends THREE.MeshStandardMaterial {
       shader.uniforms.instanceManageTexture = {
         value: this.instanceManageTexture,
       };
+      shader.uniforms.instanceMetaTexture = {
+        value: this.instanceMetaTexture,
+      };
       shader.uniforms.animLodDistance = {
         value: this.animLodDistance || new THREE.Vector2(2000, 5000),
       };
@@ -426,6 +428,18 @@ export class SkinnedBatchMaterial extends THREE.MeshStandardMaterial {
         
         #ifdef USE_BATCHING
           distanceCheckPos = batchingMatrix * distanceCheckPos;
+
+          // Resolve the BatchedMesh instance id for the current draw call and
+          // read its meta data (unitIndex, mapIndex, globalManageRow, localInstanceId).
+          int logicalId = int(getIndirectIndex(gl_DrawID));
+          vec4 instMeta = texelFetch(
+            instanceMetaTexture,
+            ivec2(logicalId & 127, logicalId >> 7),
+            0
+          );
+          float unitIndex = instMeta.r;
+          float mapIndex = instMeta.g;
+          float finalInstanceIndex = instMeta.b;
         #endif
 
         #ifdef USE_INSTANCING
@@ -440,7 +454,7 @@ export class SkinnedBatchMaterial extends THREE.MeshStandardMaterial {
         float lodFar  = animLodDistance.y * animLodDistance.y;              
         
         // Get frame data from texture
-        float finalInstanceIndex = unitIndex * instancesAmount + instanceIndex;
+        // (finalInstanceIndex is read from the instance meta texture above)
         float textureHeight = float(textureSize(instanceManageTexture, 0).y);
         vec3 instanceData = getInstanceData(finalInstanceIndex, textureHeight);
         
@@ -1048,6 +1062,15 @@ export class SkinnedBatchMaterial extends THREE.MeshStandardMaterial {
     if (!batchedMesh) return;
 
     this.batchedMesh = batchedMesh;
+    this.instanceMetaTexture = batchedMesh.instanceMetaTexture;
+
+    // If the shader has already been compiled, point the uniform at the new texture.
+    const shader = (this as unknown as {
+      shader?: { uniforms?: Record<string, { value: unknown }> };
+    }).shader;
+    if (shader?.uniforms?.instanceMetaTexture) {
+      shader.uniforms.instanceMetaTexture.value = this.instanceMetaTexture;
+    }
   }
   // ==============================================
   //              UPDATE LOOP METHOD
