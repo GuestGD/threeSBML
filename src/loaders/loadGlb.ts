@@ -8,10 +8,10 @@ draco.setDecoderPath("draco/gltf/");
 const gltfLoader = new GLTFLoader();
 gltfLoader.setDRACOLoader(draco);
 
-export async function loadGlb(scene: THREE.Scene, gltfPath: string): Promise<THREE.Group> {
+export async function loadGlb(scene: THREE.Scene, gltfPath: string): Promise<GLTF> {
   const gltf = await new Promise<GLTF>((resolve, reject) => {
     gltfLoader.load(gltfPath, resolve, undefined, reject);
   });
 
-  return gltf.scene;
+  return gltf;
 }

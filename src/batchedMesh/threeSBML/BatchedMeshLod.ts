@@ -409,6 +409,61 @@ export class BatchedMeshLod extends THREE.BatchedMesh {
   }
 }
 
+/**
+ * Sort the 4 (skinIndex, skinWeight) pairs of every vertex by descending
+ * weight, done once on the CPU at load time. After this call skinWeight.x is
+ * the strongest weight and skinWeight.x + skinWeight.y are the two strongest,
+ * so the vertex shader no longer needs a bubble-sort pass.
+ */
+export function sortSkinWeights(geometry: THREE.BufferGeometry): void {
+  const skinIndexAttr = geometry.attributes.skinIndex;
+  const skinWeightAttr = geometry.attributes.skinWeight;
+  if (!skinIndexAttr || !skinWeightAttr) return;
+
+  const count = skinIndexAttr.count;
+  const idx = [0, 0, 0, 0];
+  const w = [0, 0, 0, 0];
+
+  for (let i = 0; i < count; i++) {
+    idx[0] = skinIndexAttr.getComponent(i, 0);
+    idx[1] = skinIndexAttr.getComponent(i, 1);
+    idx[2] = skinIndexAttr.getComponent(i, 2);
+    idx[3] = skinIndexAttr.getComponent(i, 3);
+    w[0] = skinWeightAttr.getComponent(i, 0);
+    w[1] = skinWeightAttr.getComponent(i, 1);
+    w[2] = skinWeightAttr.getComponent(i, 2);
+    w[3] = skinWeightAttr.getComponent(i, 3);
+
+    // selection sort descending by weight (4 items, trivial cost)
+    for (let a = 0; a < 4; a++) {
+      let best = a;
+      for (let b = a + 1; b < 4; b++) {
+        if (w[b] > w[best]) best = b;
+      }
+      if (best !== a) {
+        const tw = w[a];
+        w[a] = w[best];
+        w[best] = tw;
+        const ti = idx[a];
+        idx[a] = idx[best];
+        idx[best] = ti;
+      }
+    }
+
+    skinIndexAttr.setComponent(i, 0, idx[0]);
+    skinIndexAttr.setComponent(i, 1, idx[1]);
+    skinIndexAttr.setComponent(i, 2, idx[2]);
+    skinIndexAttr.setComponent(i, 3, idx[3]);
+    skinWeightAttr.setComponent(i, 0, w[0]);
+    skinWeightAttr.setComponent(i, 1, w[1]);
+    skinWeightAttr.setComponent(i, 2, w[2]);
+    skinWeightAttr.setComponent(i, 3, w[3]);
+  }
+
+  skinIndexAttr.needsUpdate = true;
+  skinWeightAttr.needsUpdate = true;
+}
+
 function countCapacity(units: UnitsConfig): {
   maxInstances: number;
   maxVertices: number;

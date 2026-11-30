@@ -29,12 +29,21 @@ export type UnitsConfig = Record<string, LodUnitConfig>;
 
 /**
  * Input data used to build bone animation textures for a skinned unit.
+ *
+ * Animation frames are provided in one of two (mutually exclusive) ways:
+ *  - `rawMatrices`  : legacy .bin matrices (mat4, 16 floats per bone per frame),
+ *                     converted internally by SkeletonAnimationBaker.decomposeMatrixFrames.
+ *  - `bakedData`    : pre-baked (quat, pos) data (8 floats per bone per frame)
+ *                     produced by SkeletonAnimationBaker.bakeClip / decomposeMatrixFrames.
  */
 export interface UnitAnimationInput {
-  rawMatrices: Float32Array;
+  rawMatrices?: Float32Array;
+  bakedData?: Float32Array;
   boneInverses: THREE.Matrix4[];
   bonesAmount: number;
   instancesAmount: number;
+  /** Total amount of frames in `bakedData` / `rawMatrices` for this unit. */
+  frameCount?: number;
 }
 
 /**
@@ -111,6 +120,9 @@ export interface MaterialDataUnit {
   boneAtlas?: THREE.DataTexture;
   boneAtlasArr?: Float32Array;
   unitIndex?: number;
+  bonesAmount?: number;
+  frameCount?: number;
+  unitFrameOffset?: number;
   animations?: Record<string, {
     startFrame: number;
     endFrame: number;

@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { BatchedMeshLod } from "./BatchedMeshLod";
+import { SkeletonAnimationBaker } from "./SkeletonAnimationBaker";
 import type {
   AnimationFrameEvent,
   AnimationMode,
@@ -8,8 +9,6 @@ import type {
   SkinnedBatchMaterialOptions,
   UnitAnimationInput,
 } from "./types";
-
-const MAX_BONE_ATLAS_COUNT = 10;
 
 const _stateEvent: DistanceStateEvent = {
   unitName: "",
@@ -38,6 +37,11 @@ export class SkinnedBatchMaterial extends THREE.MeshStandardMaterial {
   instanceManageTexture: THREE.DataTexture | null;
   instanceManageArr: Float32Array | null;
   instanceMetaTexture: THREE.DataTexture | null;
+  boneAtlas: THREE.DataTexture | null;
+  bindPoseTexture: THREE.DataTexture | null;
+  maxBones: number;
+  unitFrameOffset: Record<string, number>;
+  unitFrameCount: Record<string, number>;
   materialData: Record<string, MaterialDataUnit>;
   frameEvents: Record<string, (e: AnimationFrameEvent) => void>;
   _transitionEvents: Record<string, (e: AnimationFrameEvent) => void>;
@@ -73,6 +77,12 @@ export class SkinnedBatchMaterial extends THREE.MeshStandardMaterial {
     this.instanceManageArr = null;
     this.instanceMetaTexture = null;
 
+    this.boneAtlas = null;
+    this.bindPoseTexture = null;
+    this.maxBones = 0;
+    this.unitFrameOffset = {};
+    this.unitFrameCount = {};
+
     this.materialData = {};
 
     this.frameEvents = {};
@@ -89,71 +99,114 @@ export class SkinnedBatchMaterial extends THREE.MeshStandardMaterial {
   //              PRIVATE METHODS
   // ==============================================
   _unitsSetup(unitsData: Record<string, UnitAnimationInput>): void {
-    Object.entries(unitsData).forEach(([name, data], unitIndex) => {
-      const { rawMatrices, boneInverses, bonesAmount } = data;
+    const unitNames = Object.keys(unitsData);
 
-      this._prepareMatrices(
-        name,
-        rawMatrices,
-        boneInverses,
-        bonesAmount,
-        unitIndex
-      );
-    });
-  }
-  /* ------------------------------------------------------------- */
-  /* ------------------------------------------------------------- */
-  _prepareMatrices(
-    name: string,
-    rawMatrices: Float32Array,
-    boneInverses: THREE.Matrix4[],
-    bonesAmount: number,
-    unitIndex: number
-  ): void {
-    const dataTextureWidth = bonesAmount * 4;
-    const framesAmount = rawMatrices.length / (dataTextureWidth * 4);
+    // Pass 1 – compute per-unit frame ranges, max bone count and total frames.
+    const unitFrameOffset: Record<string, number> = {};
+    const unitFrameCount: Record<string, number> = {};
+    let maxBones = 0;
+    let totalFrames = 0;
 
-    const finalMatricesArr = new Float32Array(
-      dataTextureWidth * 4 * framesAmount
-    );
-
-    const tmpM = new THREE.Matrix4();
-    const tmpI = new THREE.Matrix4();
-
-    for (let f = 0; f < framesAmount; f++) {
-      for (let b = 0; b < bonesAmount; b++) {
-        const srcOffset = (f * bonesAmount + b) * 16;
-        tmpM.fromArray(rawMatrices, srcOffset);
-        tmpI.fromArray(boneInverses[b].elements, 0);
-        tmpM.multiplyMatrices(tmpM, tmpI);
-        tmpM.toArray(finalMatricesArr, srcOffset);
+    for (const name of unitNames) {
+      const data = unitsData[name];
+      const bonesAmount = data.bonesAmount;
+      let framesAmount = 0;
+      if (data.bakedData) {
+        framesAmount = data.frameCount ?? data.bakedData.length / (bonesAmount * 8);
+      } else if (data.rawMatrices) {
+        framesAmount = data.rawMatrices.length / (bonesAmount * 16);
       }
+      unitFrameOffset[name] = totalFrames;
+      unitFrameCount[name] = framesAmount;
+      totalFrames += framesAmount;
+      if (bonesAmount > maxBones) maxBones = bonesAmount;
     }
 
-    this._createBoneTextures(
-      name,
-      finalMatricesArr,
-      dataTextureWidth,
-      framesAmount,
-      unitIndex
-    );
-  }
-  /* ------------------------------------------------------------- */
-  /* ------------------------------------------------------------- */
-  _createBoneTextures(
-    name: string,
-    finalMatricesArr: Float32Array,
-    dataTextureWidth: number,
-    framesAmount: number,
-    unitIndex: number
-  ): void {
-    this.materialData[name] = {};
-    const unitFinalData = this.materialData[name];
+    this.maxBones = maxBones;
+    this.unitFrameOffset = unitFrameOffset;
+    this.unitFrameCount = unitFrameCount;
+
+    // Pass 2 – build one shared boneAtlas and one shared bindPoseTexture.
+    const atlasWidth = Math.max(1, maxBones * 2);
+    const atlasHeight = Math.max(1, totalFrames);
+    const atlasData = new Float32Array(atlasWidth * atlasHeight * 4); // RGBA
+
+    const bindPoseWidth = Math.max(1, maxBones);
+    const bindPoseHeight = Math.max(1, unitNames.length);
+    const bindPoseData = new Float32Array(bindPoseWidth * bindPoseHeight * 4); // RGBA
+
+    Object.entries(unitsData).forEach(([name, data], unitIndex) => {
+      const bonesAmount = data.bonesAmount;
+      const boneInverses = data.boneInverses;
+      const bindPos = SkeletonAnimationBaker.computeBindWorldPositionsFromInverses(
+        boneInverses
+      );
+
+      let frameData: Float32Array;
+      let frameCount: number;
+      if (data.bakedData) {
+        frameData = data.bakedData;
+        frameCount = data.frameCount ?? frameData.length / (bonesAmount * 8);
+      } else if (data.rawMatrices) {
+        const result = SkeletonAnimationBaker.decomposeMatrixFrames(
+          data.rawMatrices,
+          boneInverses,
+          bonesAmount
+        );
+        frameData = result.data;
+        frameCount = result.frameCount;
+      } else {
+        frameData = new Float32Array(0);
+        frameCount = 0;
+      }
+
+      const offset = unitFrameOffset[name];
+      const floatsPerBone = 8; // quat(4) + translation(4)
+      const floatsPerFrame = bonesAmount * floatsPerBone;
+      const rowFloats = atlasWidth * 4; // RGBA floats per row
+
+      for (let f = 0; f < frameCount; f++) {
+        const srcFrame = f * floatsPerFrame;
+        const dstBase = (offset + f) * rowFloats;
+        for (let b = 0; b < bonesAmount; b++) {
+          const srcBone = srcFrame + b * floatsPerBone;
+          const x = b * 2;
+          // texel 0: unit quaternion (qx, qy, qz, qw)
+          atlasData[dstBase + x * 4 + 0] = frameData[srcBone + 0];
+          atlasData[dstBase + x * 4 + 1] = frameData[srcBone + 1];
+          atlasData[dstBase + x * 4 + 2] = frameData[srcBone + 2];
+          atlasData[dstBase + x * 4 + 3] = frameData[srcBone + 3];
+          // texel 1: pivot-space translation (tx, ty, tz, 1.0)
+          const tX = x + 1;
+          atlasData[dstBase + tX * 4 + 0] = frameData[srcBone + 4];
+          atlasData[dstBase + tX * 4 + 1] = frameData[srcBone + 5];
+          atlasData[dstBase + tX * 4 + 2] = frameData[srcBone + 6];
+          atlasData[dstBase + tX * 4 + 3] = frameData[srcBone + 7];
+        }
+      }
+
+      // Bind-pose pivot column for this unit (y = unitIndex row).
+      for (let b = 0; b < bonesAmount; b++) {
+        const bpOffset = (b * bindPoseHeight + unitIndex) * 4;
+        bindPoseData[bpOffset + 0] = bindPos[b * 3 + 0];
+        bindPoseData[bpOffset + 1] = bindPos[b * 3 + 1];
+        bindPoseData[bpOffset + 2] = bindPos[b * 3 + 2];
+        bindPoseData[bpOffset + 3] = 1.0;
+      }
+
+      this.materialData[name] = {
+        unitIndex,
+        bonesAmount,
+        frameCount,
+        unitFrameOffset: offset,
+        animations: {},
+      };
+    });
 
     const boneAtlas = new THREE.DataTexture(
-      finalMatricesArr,
-      dataTextureWidth,
-      framesAmount,
+      atlasData,
+      atlasWidth,
+      atlasHeight,
       THREE.RGBAFormat,
       THREE.FloatType
     );
@@ -162,12 +215,21 @@ export class SkinnedBatchMaterial extends THREE.MeshStandardMaterial {
     boneAtlas.minFilter = THREE.NearestFilter;
     boneAtlas.magFilter = THREE.NearestFilter;
     boneAtlas.generateMipmaps = false;
+    this.boneAtlas = boneAtlas;
 
-    unitFinalData.boneAtlas = boneAtlas;
-
-    unitFinalData.boneAtlasArr = finalMatricesArr;
-
-    unitFinalData.unitIndex = unitIndex;
+    const bindPoseTexture = new THREE.DataTexture(
+      bindPoseData,
+      bindPoseWidth,
+      bindPoseHeight,
+      THREE.RGBAFormat,
+      THREE.FloatType
+    );
+    bindPoseTexture.needsUpdate = true;
+    bindPoseTexture.flipY = false;
+    bindPoseTexture.minFilter = THREE.NearestFilter;
+    bindPoseTexture.magFilter = THREE.NearestFilter;
+    bindPoseTexture.generateMipmaps = false;
+    this.bindPoseTexture = bindPoseTexture;
   }
   /* ------------------------------------------------------------- */
   /* ------------------------------------------------------------- */
@@ -234,29 +296,6 @@ export class SkinnedBatchMaterial extends THREE.MeshStandardMaterial {
   // ==============================================
 
   _patchMaterial(): void {
-    const assignBoneAtlas = (
-      shader: THREE.WebGLProgramParametersWithUniforms,
-      index: number,
-      name: string
-    ) => {
-      const atlas = boneAtlases[index];
-      if (!atlas?.image) return;
-
-      shader.uniforms[name] = { value: atlas };
-      shader.uniforms[`${name}Size`] = {
-        value: new THREE.Vector2(atlas.image.width, atlas.image.height),
-      };
-    };
-
-    const unitsUsedAmount = Math.min(
-      Object.keys(this.materialData).length,
-      MAX_BONE_ATLAS_COUNT
-    );
-    const boneAtlases = Object.values(this.materialData)
-      .slice(0, unitsUsedAmount)
-      .map((item) => item.boneAtlas)
-      .filter((atlas) => atlas?.image);
-
     (this as unknown as {
       onBeforeCompile: (
         shader: THREE.WebGLProgramParametersWithUniforms
@@ -266,143 +305,62 @@ export class SkinnedBatchMaterial extends THREE.MeshStandardMaterial {
     ) => {
       Object.assign(shader.defines as Record<string, unknown>, this.defines);
 
-      // Declare static uniforms
-      let uniformDeclarations = `
+      // Declare static uniforms and attributes
+      const uniformDeclarations = `
         uniform sampler2D instanceManageTexture;
         uniform vec2 animLodDistance;
-        
+        uniform sampler2D instanceMetaTexture;
+        uniform sampler2D boneAtlas;
+        uniform sampler2D bindPoseTexture;
+
         attribute vec4 skinIndex;
         attribute vec4 skinWeight;
-        uniform sampler2D instanceMetaTexture;
         varying float vMapIndex;
         varying vec2 vUv;
       `;
 
-      // Generate texture and size uniform declarations and assignments
-      for (let i = 0; i < unitsUsedAmount; i++) {
-        const name = `boneAtlas${i + 1}`;
-        assignBoneAtlas(shader, i, name);
-
-        uniformDeclarations += `
-          uniform sampler2D ${name};
-          uniform vec2 ${name}Size;
-        `;
-      }
-
-      // Generate getBoneMatrix function dynamically
-      let getBoneMatrixFunction = `
-        mat4 getBoneMatrix(float boneIdx, float frame, float unitIndex) {
-          vec2 size;
-          vec4 v0, v1, v2, v3;
-      `;
-
-      for (let i = 0; i < unitsUsedAmount; i++) {
-        const condition =
-          i === 0 ? `if (unitIndex < 0.5)` : `else if (unitIndex < ${i + 0.5})`;
-
-        const name = `boneAtlas${i + 1}`;
-
-        getBoneMatrixFunction += `
-          ${condition} {               
-            size = ${name}Size;
-            float x = boneIdx * 4.0 + 0.5;
-            float y = frame + 0.5;
-            vec2 uv = vec2(x / size.x, y / size.y);
-            v0 = texture(${name}, uv);
-            v1 = texture(${name}, uv + vec2(1.0 / size.x, 0.0));
-            v2 = texture(${name}, uv + vec2(2.0 / size.x, 0.0));
-            v3 = texture(${name}, uv + vec2(3.0 / size.x, 0.0));
-          }
-        `;
-      }
-
-      getBoneMatrixFunction += `
-        return mat4(v0, v1, v2, v3);
-        }
-      `;
-      // Skinning functions
+      // Shared bone skinning functions (quaternion + pivot-space translation).
+      // Replaces the old mat4 getBoneMatrix / skinVertex* pipeline.
       const skinningFunctions = `
-        vec4 skinVertexClose(vec4 pos, float frame, float nextFrame, float mixFactor, float unitIndex) {
-            mat4 skinMatrixCurrent =
-                getBoneMatrix(skinIndex.x, frame, unitIndex) * skinWeight.x +
-                getBoneMatrix(skinIndex.y, frame, unitIndex) * skinWeight.y +
-                getBoneMatrix(skinIndex.z, frame, unitIndex) * skinWeight.z +
-                getBoneMatrix(skinIndex.w, frame, unitIndex) * skinWeight.w;
-
-            mat4 skinMatrixNext =
-                getBoneMatrix(skinIndex.x, nextFrame, unitIndex) * skinWeight.x +
-                getBoneMatrix(skinIndex.y, nextFrame, unitIndex) * skinWeight.y +
-                getBoneMatrix(skinIndex.z, nextFrame, unitIndex) * skinWeight.z +
-                getBoneMatrix(skinIndex.w, nextFrame, unitIndex) * skinWeight.w;
-
-            mat4 skinMatrix = mat4(
-              mix(skinMatrixCurrent[0], skinMatrixNext[0], mixFactor),
-              mix(skinMatrixCurrent[1], skinMatrixNext[1], mixFactor),
-              mix(skinMatrixCurrent[2], skinMatrixNext[2], mixFactor),
-              mix(skinMatrixCurrent[3], skinMatrixNext[3], mixFactor)
-            );
-            return skinMatrix * pos;
+        vec3 rotateByQuat(vec4 q, vec3 v) {
+          return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
         }
 
-        vec4 skinVertexMiddle(vec4 pos, float frame, float nextFrame, float mixFactor, float unitIndex) {
-            // --- pick the two largest weights (and their indices) ----------
-            vec4 w   = skinWeight;
-            vec4 idx = skinIndex;
-
-            // bubble-sort the first three positions to bring the two biggest to .x and .y
-            if (w.y > w.x) { float tw = w.x;  w.x  = w.y;  w.y  = tw;
-                            float ti = idx.x; idx.x = idx.y; idx.y = ti; }
-            if (w.z > w.y) { float tw = w.y;  w.y  = w.z;  w.z  = tw;
-                            float ti = idx.y; idx.y = idx.z; idx.z = ti; }
-            if (w.y > w.x) { float tw = w.x;  w.x  = w.y;  w.y  = tw;
-                            float ti = idx.x; idx.x = idx.y; idx.y = ti; }
-
-            float bone0 = idx.x;
-            float bone1 = idx.y;
-            float w0    = w.x;
-            float w1    = w.y;
-
-            // --- fetch matrices for both bones -----------------------------
-            mat4 m0c = getBoneMatrix(bone0, frame,     unitIndex);
-            mat4 m0n = getBoneMatrix(bone0, nextFrame, unitIndex);
-            mat4 m1c = getBoneMatrix(bone1, frame,     unitIndex);
-            mat4 m1n = getBoneMatrix(bone1, nextFrame, unitIndex);
-
-            mat4 skinMatrixCurrent = m0c * w0 + m1c * w1;
-            mat4 skinMatrixNext    = m0n * w0 + m1n * w1;
-
-            mat4 skinMatrix = mat4(
-                mix(skinMatrixCurrent[0], skinMatrixNext[0], mixFactor),
-                mix(skinMatrixCurrent[1], skinMatrixNext[1], mixFactor),
-                mix(skinMatrixCurrent[2], skinMatrixNext[2], mixFactor),
-                mix(skinMatrixCurrent[3], skinMatrixNext[3], mixFactor)
-            );
-            return skinMatrix * pos;
+        void getBlendedBoneTransform(int boneIndex, float frameA, float frameB, float mixFactor, float unitIndex,
+                                     out vec4 outQ, out vec3 outT, out vec3 outBindPos) {
+          int x = boneIndex * 2;
+          vec4 qA = texelFetch(boneAtlas, ivec2(x, int(frameA + 0.5)), 0);
+          vec4 tA = texelFetch(boneAtlas, ivec2(x + 1, int(frameA + 0.5)), 0);
+          vec4 qB = texelFetch(boneAtlas, ivec2(x, int(frameB + 0.5)), 0);
+          vec4 tB = texelFetch(boneAtlas, ivec2(x + 1, int(frameB + 0.5)), 0);
+          vec3 bindPos = texelFetch(bindPoseTexture, ivec2(boneIndex, int(unitIndex + 0.5)), 0).xyz;
+          // shortest-arc correction for NLERP crossfade
+          vec4 qBcorr = dot(qA, qB) < 0.0 ? -qB : qB;
+          outQ = normalize(mix(qA, qBcorr, mixFactor));
+          outT = mix(tA.xyz, tB.xyz, mixFactor);
+          outBindPos = bindPos;
         }
 
-        vec4 skinVertexFar(vec4 pos, float frame, float unitIndex) {
-            // strongest bone only
-            float boneIdx = skinIndex.x;
-            if (skinWeight.y > skinWeight.x) boneIdx = skinIndex.y;
-            if (skinWeight.z > max(skinWeight.x, skinWeight.y)) boneIdx = skinIndex.z;
-            if (skinWeight.w > max(max(skinWeight.x, skinWeight.y), skinWeight.z)) boneIdx = skinIndex.w;
-
-            mat4 skinMatrix = getBoneMatrix(boneIdx, frame, unitIndex);
-            return skinMatrix * pos;
+        void getSingleBoneTransform(int boneIndex, float frame, float unitIndex,
+                                    out vec4 outQ, out vec3 outT, out vec3 outBindPos) {
+          int x = boneIndex * 2;
+          outQ = texelFetch(boneAtlas, ivec2(x, int(frame + 0.5)), 0);
+          outT = texelFetch(boneAtlas, ivec2(x + 1, int(frame + 0.5)), 0).xyz;
+          outBindPos = texelFetch(bindPoseTexture, ivec2(boneIndex, int(unitIndex + 0.5)), 0).xyz;
         }
 
         vec3 getInstanceData(float index, float textureHeight) {
-            // Since texture width is 4 (RGBA), we sample at x=0.5 (center of first texel)
-            // and move down rows based on instanceIndex
-            vec4 data = texture2D(instanceManageTexture, vec2(0.5, ((index) + 0.5) / textureHeight));
-            // Assuming data.r = frame, data.g = nextFrame, data.b = mixFactor
-            return vec3(data.r, data.g, data.b);
+          // Since texture width is 4 (RGBA), we sample at x=0.5 (center of first texel)
+          // and move down rows based on instanceIndex
+          vec4 data = texture2D(instanceManageTexture, vec2(0.5, ((index) + 0.5) / textureHeight));
+          // Assuming data.r = frame, data.g = nextFrame, data.b = mixFactor
+          return vec3(data.r, data.g, data.b);
         }
       `;
+
       // Final vertex shader
       shader.vertexShader =
         uniformDeclarations +
-        getBoneMatrixFunction +
         skinningFunctions +
         shader.vertexShader;
 
@@ -415,17 +373,27 @@ export class SkinnedBatchMaterial extends THREE.MeshStandardMaterial {
       shader.uniforms.animLodDistance = {
         value: this.animLodDistance || new THREE.Vector2(2000, 5000),
       };
+      shader.uniforms.boneAtlas = {
+        value: this.boneAtlas,
+      };
+      shader.uniforms.bindPoseTexture = {
+        value: this.bindPoseTexture,
+      };
       shader.uniforms.maps = { value: this.textures.mapsArray };
       shader.uniforms.normalMaps = { value: this.textures.normalMapsArray };
       shader.uniforms.ormMapsArray = { value: this.textures.ormMapsArray };
       shader.uniforms.normalScale = { value: new THREE.Vector2(1.0, 1.0) };
       shader.uniforms.aoMapIntensity = { value: 1.0 };
 
+      // Gather instance / LOD data, cache bone transforms and skin the normal
+      // inside <beginnormal_vertex> so <begin_vertex> reuses them (no extra texelFetch).
       shader.vertexShader = shader.vertexShader.replace(
-        `#include <project_vertex>`,
+        `#include <beginnormal_vertex>`,
         `
-        vec4 distanceCheckPos = vec4(transformed, 1.0);
-        
+        #include <beginnormal_vertex>
+        // --- LOD / instance data gathering (shared with <begin_vertex>) ---
+        vec4 distanceCheckPos = vec4(position, 1.0);
+
         #ifdef USE_BATCHING
           distanceCheckPos = batchingMatrix * distanceCheckPos;
 
@@ -445,35 +413,127 @@ export class SkinnedBatchMaterial extends THREE.MeshStandardMaterial {
         #ifdef USE_INSTANCING
           distanceCheckPos = instanceMatrix * distanceCheckPos;
         #endif
-        
+
         distanceCheckPos = modelMatrix * distanceCheckPos;
 
-        vec3 delta = distanceCheckPos.xyz - cameraPosition;          
-        float dist2 = dot(delta, delta);                             
-        float lodClose  = animLodDistance.x * animLodDistance.x;              
-        float lodFar  = animLodDistance.y * animLodDistance.y;              
-        
+        vec3 delta = distanceCheckPos.xyz - cameraPosition;
+        float dist2 = dot(delta, delta);
+        float lodClose = animLodDistance.x * animLodDistance.x;
+        float lodFar = animLodDistance.y * animLodDistance.y;
+
         // Get frame data from texture
         // (finalInstanceIndex is read from the instance meta texture above)
         float textureHeight = float(textureSize(instanceManageTexture, 0).y);
         vec3 instanceData = getInstanceData(finalInstanceIndex, textureHeight);
-        
+        // instanceData: r = currentFrame (global row), g = nextFrame (global row), b = mixFactor
+
+        vMapIndex = mapIndex;
+        vUv = uv;
+
+        // --- bone transform cache (reused by <begin_vertex>) ---
+        vec4 g_boneQ[4];
+        vec3 g_boneT[4];
+        vec3 g_boneBP[4];
+        float g_w[4];
+        int g_boneCount = 0;
+
         if (dist2 >= lodFar) {
-            // far – 1 bone, no interpolation
-            transformed = skinVertexFar(vec4(transformed, 1.0), instanceData.x, unitIndex).xyz;
+          // far – 1 bone, no interpolation (skinIndex.x is strongest after CPU sort)
+          vec4 q;
+          vec3 t;
+          vec3 bp;
+          getSingleBoneTransform(int(skinIndex.x), instanceData.x, unitIndex, q, t, bp);
+          g_boneQ[0] = q;
+          g_boneT[0] = t;
+          g_boneBP[0] = bp;
+          g_w[0] = 1.0;
+          g_boneCount = 1;
         } else if (dist2 >= lodClose) {
-            // mid – 2 bones, interpolated
-            transformed = skinVertexMiddle(vec4(transformed, 1.0), instanceData.x, instanceData.y, instanceData.z, unitIndex).xyz;
+          // mid – 2 strongest bones (CPU pre-sorted), interpolated
+          vec4 q0, q1;
+          vec3 t0, t1;
+          vec3 bp0, bp1;
+          getBlendedBoneTransform(
+            int(skinIndex.x),
+            instanceData.x,
+            instanceData.y,
+            instanceData.z,
+            unitIndex,
+            q0,
+            t0,
+            bp0
+          );
+          getBlendedBoneTransform(
+            int(skinIndex.y),
+            instanceData.x,
+            instanceData.y,
+            instanceData.z,
+            unitIndex,
+            q1,
+            t1,
+            bp1
+          );
+          g_boneQ[0] = q0;
+          g_boneT[0] = t0;
+          g_boneBP[0] = bp0;
+          g_w[0] = skinWeight.x;
+          g_boneQ[1] = q1;
+          g_boneT[1] = t1;
+          g_boneBP[1] = bp1;
+          g_w[1] = skinWeight.y;
+          g_boneCount = 2;
         } else {
-            // close – 4 bones, interpolated
-            transformed = skinVertexClose(vec4(transformed, 1.0), instanceData.x, instanceData.y, instanceData.z, unitIndex).xyz;
+          // close – 4 bones, interpolated (CPU pre-sorted by weight)
+          for (int k = 0; k < 4; k++) {
+            vec4 q;
+            vec3 t;
+            vec3 bp;
+            getBlendedBoneTransform(
+              int(skinIndex[k]),
+              instanceData.x,
+              instanceData.y,
+              instanceData.z,
+              unitIndex,
+              q,
+              t,
+              bp
+            );
+            g_boneQ[k] = q;
+            g_boneT[k] = t;
+            g_boneBP[k] = bp;
+            g_w[k] = skinWeight[k];
+          }
+          g_boneCount = 4;
         }
 
-        vUv = uv;
-        vMapIndex = mapIndex;
+        // --- skin normal: object (bind-pose) space -> animated space ---
+        vec3 skinnedNormal = vec3(0.0);
+        for (int k = 0; k < 4; k++) {
+          if (k >= g_boneCount) break;
+          skinnedNormal += rotateByQuat(g_boneQ[k], objectNormal) * g_w[k];
+        }
+        if (dot(skinnedNormal, skinnedNormal) > 1e-6) {
+          objectNormal = normalize(skinnedNormal);
+        }
+        `
+      );
 
-        #include <project_vertex> 
-      `
+      // Skinned position: reuse cached bone transforms (no extra texelFetch).
+      shader.vertexShader = shader.vertexShader.replace(
+        `#include <begin_vertex>`,
+        `
+        vec3 pos = position;
+        vec3 skinnedPos = vec3(0.0);
+        for (int k = 0; k < 4; k++) {
+          if (k >= g_boneCount) break;
+          skinnedPos +=
+            (g_boneBP[k] +
+             rotateByQuat(g_boneQ[k], pos - g_boneBP[k]) +
+             g_boneT[k]) *
+            g_w[k];
+        }
+        vec3 transformed = skinnedPos;
+        `
       );
       shader.fragmentShader = shader.fragmentShader.replace(
         `#include <map_pars_fragment>`,
@@ -655,14 +715,15 @@ export class SkinnedBatchMaterial extends THREE.MeshStandardMaterial {
       4;
     const instanceOffset = localInstanceId * 4;
     const finalOffset = unitOffset + instanceOffset;
+    const unitFrameOff = this.materialData[unitName].unitFrameOffset ?? 0;
 
-    // Initialize frames based on direction
+    // Initialize frames based on direction (global rows in the shared boneAtlas)
     if (anim.isReversed) {
-      instanceDataArr[finalOffset] = anim.startFrame;
-      instanceDataArr[finalOffset + 1] = anim.startFrame - 1;
+      instanceDataArr[finalOffset] = anim.startFrame + unitFrameOff;
+      instanceDataArr[finalOffset + 1] = anim.startFrame - 1 + unitFrameOff;
     } else {
-      instanceDataArr[finalOffset] = anim.startFrame;
-      instanceDataArr[finalOffset + 1] = anim.startFrame + 1;
+      instanceDataArr[finalOffset] = anim.startFrame + unitFrameOff;
+      instanceDataArr[finalOffset + 1] = anim.startFrame + 1 + unitFrameOff;
     }
     instanceDataArr[finalOffset + 2] = 0;
     instanceDataArr[finalOffset + 3] = speed;
@@ -1090,6 +1151,7 @@ export class SkinnedBatchMaterial extends THREE.MeshStandardMaterial {
         const instanceOffset = parseInt(instanceId) * 4;
         const finalOffset = unitOffset + instanceOffset;
         const instanceIndex = parseInt(instanceId);
+        const unitFrameOff = unitData.unitFrameOffset ?? 0;
 
         if (!state) return;
 
@@ -1207,9 +1269,9 @@ export class SkinnedBatchMaterial extends THREE.MeshStandardMaterial {
 
         this._checkStates(unitName, instanceIndex);
 
-        // Update instance data texture
-        instanceDataArr[finalOffset] = state.currentFrame;
-        instanceDataArr[finalOffset + 1] = state.nextFrame;
+        // Update instance data texture (global rows in the shared boneAtlas)
+        instanceDataArr[finalOffset] = state.currentFrame + unitFrameOff;
+        instanceDataArr[finalOffset + 1] = state.nextFrame + unitFrameOff;
         instanceDataArr[finalOffset + 2] = state.mixFactor;
         instanceDataArr[finalOffset + 3] = state.speed;
       });

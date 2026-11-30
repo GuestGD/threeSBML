@@ -1,6 +1,7 @@
 import * as THREE from "three";
-import { BatchedMeshLod } from "./threeSBML/BatchedMeshLod";
+import { BatchedMeshLod, sortSkinWeights } from "./threeSBML/BatchedMeshLod";
 import { SkinnedBatchMaterial } from "./threeSBML/SkinnedBatchMaterial";
+import { SkeletonAnimationBaker } from "./threeSBML/SkeletonAnimationBaker";
 import { manageAnimationStates } from "./setupAnimations/manageAnimationStates";
 import { loadKtx2 } from "../loaders/loadKtx2";
 import { loadGlb } from "../loaders/loadGlb";
@@ -9,6 +10,7 @@ import setAnimations from "./setupAnimations/setAnimations";
 import type { UnitAnimationInput } from "./threeSBML/types";
 
 const glbLoaded: Record<string, THREE.Group> = {};
+const glbAnims: Record<string, THREE.AnimationClip[]> = {};
 const ktxLoaded: Record<string, THREE.Texture> = {};
 const skinnedMeshesLods: Record<string, THREE.SkinnedMesh[]> = {};
 const unitsData: Record<string, UnitAnimationInput> = {};
@@ -44,7 +46,9 @@ export async function createEnemies(
 
   await Promise.all(
     Object.entries(glbPaths).map(async ([name, path]) => {
-      glbLoaded[name] = await loadGlb(scene, path);
+      const gltf = await loadGlb(scene, path);
+      glbLoaded[name] = gltf.scene;
+      glbAnims[name] = gltf.animations ?? [];
       skinnedMeshesLods[name] = [];
     })
   );
@@ -76,8 +80,47 @@ export async function createEnemies(
   );
 
   Object.entries(skinnedMeshesLods).forEach(([unitName, unitGeometry]) => {
+    // CPU pre-sort skin weights once per LOD geometry (removes shader bubble-sort)
+    unitGeometry.forEach((mesh) => sortSkinWeights(mesh.geometry));
     unitsData[unitName]!.bonesAmount = unitGeometry[0].skeleton.bones.length;
     unitsData[unitName]!.boneInverses = unitGeometry[0].skeleton.boneInverses;
+  });
+
+  // ==============================================
+  //   HYBRID ANIMATION BAKING
+  // ==============================================
+  // Prefer embedded GLB clips; fall back to the legacy .bin matrix converter.
+  // In both cases the GPU receives the identical (quat, pos) bone-atlas format.
+  Object.entries(skinnedMeshesLods).forEach(([unitName, unitGeometry]) => {
+    const skinnedMesh = unitGeometry[0];
+    const bonesAmount = unitsData[unitName]!.bonesAmount!;
+    const boneInverses = unitsData[unitName]!.boneInverses!;
+    const glbClips = glbAnims[unitName] ?? [];
+
+    if (glbClips.length > 0) {
+      // Bake every embedded clip and concatenate into one frame atlas per unit.
+      const baked = glbClips.map((clip) =>
+        SkeletonAnimationBaker.bakeClip(skinnedMesh, clip, 30)
+      );
+      const frameCount = baked.reduce((sum, c) => sum + c.frameCount, 0);
+      const bakedData = new Float32Array(frameCount * bonesAmount * 8);
+      let dst = 0;
+      for (const b of baked) {
+        bakedData.set(b.data, dst);
+        dst += b.data.length;
+      }
+      unitsData[unitName]!.bakedData = bakedData;
+      unitsData[unitName]!.frameCount = frameCount;
+    } else {
+      // Legacy .bin matrices -> same (quat, pos) GPU format.
+      const result = SkeletonAnimationBaker.decomposeMatrixFrames(
+        unitsData[unitName]!.rawMatrices!,
+        boneInverses,
+        bonesAmount
+      );
+      unitsData[unitName]!.bakedData = result.data;
+      unitsData[unitName]!.frameCount = result.frameCount;
+    }
   });
 
   // ==============================================
