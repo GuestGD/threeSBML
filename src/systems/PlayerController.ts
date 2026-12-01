@@ -1,0 +1,186 @@
+import * as THREE from "three";
+import { DEMO_CONFIG } from "../config/demoConfig";
+
+const MAX_PITCH = Math.PI * 0.5 - 0.05;
+
+export class PlayerController {
+  private readonly heldKeys = new Set<string>();
+  private yaw = 0;
+  private pitch = -0.05;
+  private isPointerLocked = false;
+  private enabled = true;
+  private disposed = false;
+
+  private readonly halfBound: number;
+
+  // Scratch vectors (Zero-GC in update)
+  private readonly _forward = new THREE.Vector3();
+  private readonly _right = new THREE.Vector3();
+  private readonly _move = new THREE.Vector3();
+
+  private readonly onKeyDownBound: (e: KeyboardEvent) => void;
+  private readonly onKeyUpBound: (e: KeyboardEvent) => void;
+  private readonly onMouseMoveBound: (e: MouseEvent) => void;
+  private readonly onPointerLockChangeBound: () => void;
+  private readonly onCanvasClickBound: () => void;
+  private readonly onWindowBlurBound: () => void;
+
+  constructor(
+    private readonly camera: THREE.PerspectiveCamera,
+    private readonly canvas: HTMLCanvasElement,
+    groundSize: number,
+    spawnZ: number,
+  ) {
+    this.halfBound = Math.max(4, groundSize * 0.5 - 2);
+
+    this.camera.rotation.order = "YXZ";
+    this.camera.position.set(0, DEMO_CONFIG.player.eyeHeight, spawnZ);
+    this.applyRotation();
+
+    this.onKeyDownBound = this.handleKeyDown.bind(this);
+    this.onKeyUpBound = this.handleKeyUp.bind(this);
+    this.onMouseMoveBound = this.handleMouseMove.bind(this);
+    this.onPointerLockChangeBound = this.handlePointerLockChange.bind(this);
+    this.onCanvasClickBound = this.handleCanvasClick.bind(this);
+    this.onWindowBlurBound = this.handleWindowBlur.bind(this);
+
+    document.addEventListener("keydown", this.onKeyDownBound);
+    document.addEventListener("keyup", this.onKeyUpBound);
+    document.addEventListener("mousemove", this.onMouseMoveBound);
+    document.addEventListener("pointerlockchange", this.onPointerLockChangeBound);
+    window.addEventListener("blur", this.onWindowBlurBound);
+    this.canvas.addEventListener("click", this.onCanvasClickBound);
+  }
+
+  public setEnabled(enabled: boolean): void {
+    this.enabled = enabled;
+    if (!enabled) {
+      this.heldKeys.clear();
+    }
+  }
+
+  public update(dt: number): void {
+    if (!this.enabled || this.disposed) return;
+
+    const fwdInput =
+      (this.isForward() ? 1 : 0) - (this.isBackward() ? 1 : 0);
+    const strafeInput =
+      (this.isRight() ? 1 : 0) - (this.isLeft() ? 1 : 0);
+
+    if (fwdInput === 0 && strafeInput === 0) return;
+
+    const sinY = Math.sin(this.yaw);
+    const cosY = Math.cos(this.yaw);
+
+    // Three.js camera looks down -Z when yaw = 0
+    this._forward.set(-sinY, 0, -cosY);
+    this._right.set(cosY, 0, -sinY);
+
+    this._move
+      .set(0, 0, 0)
+      .addScaledVector(this._forward, fwdInput)
+      .addScaledVector(this._right, strafeInput);
+
+    const lenSq = this._move.lengthSq();
+    if (lenSq > 0) {
+      this._move.multiplyScalar(1 / Math.sqrt(lenSq));
+    }
+
+    const sprinting =
+      this.heldKeys.has("ShiftLeft") || this.heldKeys.has("ShiftRight");
+    const speed = sprinting
+      ? DEMO_CONFIG.player.sprintSpeed
+      : DEMO_CONFIG.player.walkSpeed;
+
+    this.camera.position.x = THREE.MathUtils.clamp(
+      this.camera.position.x + this._move.x * speed * dt,
+      -this.halfBound,
+      this.halfBound,
+    );
+    this.camera.position.z = THREE.MathUtils.clamp(
+      this.camera.position.z + this._move.z * speed * dt,
+      -this.halfBound,
+      this.halfBound,
+    );
+    this.camera.position.y = DEMO_CONFIG.player.eyeHeight;
+  }
+
+  private applyRotation(): void {
+    this.camera.rotation.y = this.yaw;
+    this.camera.rotation.x = this.pitch;
+    this.camera.rotation.z = 0;
+  }
+
+  private isForward(): boolean {
+    return this.heldKeys.has("KeyW") || this.heldKeys.has("ArrowUp");
+  }
+
+  private isBackward(): boolean {
+    return this.heldKeys.has("KeyS") || this.heldKeys.has("ArrowDown");
+  }
+
+  private isLeft(): boolean {
+    return this.heldKeys.has("KeyA") || this.heldKeys.has("ArrowLeft");
+  }
+
+  private isRight(): boolean {
+    return this.heldKeys.has("KeyD") || this.heldKeys.has("ArrowRight");
+  }
+
+  private handleKeyDown(e: KeyboardEvent): void {
+    if (!this.enabled) return;
+    this.heldKeys.add(e.code);
+  }
+
+  private handleKeyUp(e: KeyboardEvent): void {
+    this.heldKeys.delete(e.code);
+  }
+
+  private handleMouseMove(e: MouseEvent): void {
+    if (!this.enabled || !this.isPointerLocked) return;
+    const sens = DEMO_CONFIG.player.mouseSensitivity;
+    this.yaw -= e.movementX * sens;
+    this.pitch = THREE.MathUtils.clamp(
+      this.pitch - e.movementY * sens,
+      -MAX_PITCH,
+      MAX_PITCH,
+    );
+    this.applyRotation();
+  }
+
+  private handlePointerLockChange(): void {
+    this.isPointerLocked = document.pointerLockElement === this.canvas;
+    if (!this.isPointerLocked) {
+      this.heldKeys.clear();
+    }
+  }
+
+  private handleCanvasClick(): void {
+    if (!this.enabled || this.isPointerLocked) return;
+    this.canvas.requestPointerLock?.();
+  }
+
+  private handleWindowBlur(): void {
+    this.heldKeys.clear();
+  }
+
+  public dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+
+    document.removeEventListener("keydown", this.onKeyDownBound);
+    document.removeEventListener("keyup", this.onKeyUpBound);
+    document.removeEventListener("mousemove", this.onMouseMoveBound);
+    document.removeEventListener(
+      "pointerlockchange",
+      this.onPointerLockChangeBound,
+    );
+    window.removeEventListener("blur", this.onWindowBlurBound);
+    this.canvas.removeEventListener("click", this.onCanvasClickBound);
+
+    if (document.pointerLockElement === this.canvas) {
+      document.exitPointerLock?.();
+    }
+    this.heldKeys.clear();
+  }
+}
