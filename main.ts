@@ -1,34 +1,9 @@
-import * as THREE from "three";
+import "./src/styles/demo.css";
+import { DEMO_CONFIG, ENEMY_DEFS } from "./src/config/demoConfig";
 
-import { setupScene } from "./src/setupScene";
-import { updateControls } from "./src/setupControls";
-import { DebugInspector } from "./src/debug/DebugInspector";
-import "./src/styles/main.css";
-import type { SkinnedBatchMaterial } from "./src/batchedMesh/threeSBML/SkinnedBatchMaterial";
-
-const clock = new THREE.Clock();
-
-const { scene, camera, renderer, batchedEnemies } = await setupScene();
-
-const inspector = new DebugInspector(renderer, 12);
-
-function animate() {
-  requestAnimationFrame(animate);
-
-  const delta = clock.getDelta();
-
-  // Debug updates
-  inspector.update();
-
-  // Game logic updates
-  updateControls(scene);
-
-  if (batchedEnemies) {
-    batchedEnemies.update(camera);
-    (batchedEnemies.material as SkinnedBatchMaterial).updateAnimations(delta);
-  }
-
-  renderer.render(scene, camera);
+const appEl = document.getElementById("app");
+if (appEl) {
+  appEl.dataset.ready = "true";
+  appEl.dataset.enemyTypes = String(ENEMY_DEFS.length);
+  appEl.dataset.defaultCount = String(DEMO_CONFIG.enemiesPerType.default);
 }
-
-animate();
