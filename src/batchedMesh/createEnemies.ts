@@ -34,14 +34,14 @@ export async function createEnemies(
     zombie: "assets/enemies/zombie.glb",
   };
 
-  const mapsPaths: Record<string, string> = {
-    enemiesDiffArray: "assets/enemies/enemiesDiffArray.ktx2",
-  };
-
   const matricesPaths: Record<string, string> = {
     soldier: "assets/binClips/soldier_animations.bin",
     mutant: "assets/binClips/mutant_animations.bin",
     zombie: "assets/binClips/zombie_animations.bin",
+  };
+
+  const mapsPaths: Record<string, string> = {
+    enemiesDiffArray: "assets/enemies/enemiesDiffArray.ktx2",
   };
 
   await Promise.all(
@@ -67,9 +67,20 @@ export async function createEnemies(
     });
   });
 
-  // ==============================================
-  //   UNIT DATA SETUP
-  // ==============================================
+  // Dev check: every LOD of a unit must share the same bone order, because
+  // the animation atlas is baked once from the LOD 0 skeleton.
+  Object.entries(skinnedMeshesLods).forEach(([name, meshes]) => {
+    const bones0 = meshes[0].skeleton.bones.map((b) => b.name).join("|");
+    meshes.forEach((m, i) => {
+      const bones = m.skeleton.bones.map((b) => b.name).join("|");
+      if (bones !== bones0) {
+        console.error(
+          `[createEnemies] LOD${i} of "${name}" has a different bone order ` +
+            `than LOD0 — the baked atlas is wrong for this LOD.`
+        );
+      }
+    });
+  });
 
   await Promise.all(
     Object.entries(matricesPaths).map(async ([unitName, path]) => {
@@ -79,40 +90,43 @@ export async function createEnemies(
     })
   );
 
+  // ==============================================
+  //   UNIT DATA SETUP
+  // ==============================================
+
   Object.entries(skinnedMeshesLods).forEach(([unitName, unitGeometry]) => {
     // CPU pre-sort skin weights once per LOD geometry (removes shader bubble-sort)
     unitGeometry.forEach((mesh) => sortSkinWeights(mesh.geometry));
+    unitsData[unitName]!.instancesAmount = instancesPerUnit;
     unitsData[unitName]!.bonesAmount = unitGeometry[0].skeleton.bones.length;
     unitsData[unitName]!.boneInverses = unitGeometry[0].skeleton.boneInverses;
   });
 
   // ==============================================
-  //   HYBRID ANIMATION BAKING
+  //   ANIMATION BAKING (GLB only)
   // ==============================================
-  // Prefer embedded GLB clips; fall back to the legacy .bin matrix converter.
-  // In both cases the GPU receives the identical (quat, pos) bone-atlas format.
   Object.entries(skinnedMeshesLods).forEach(([unitName, unitGeometry]) => {
     const skinnedMesh = unitGeometry[0];
     const bonesAmount = unitsData[unitName]!.bonesAmount!;
     const boneInverses = unitsData[unitName]!.boneInverses!;
     const glbClips = glbAnims[unitName] ?? [];
-
     if (glbClips.length > 0) {
-      // Bake every embedded clip and concatenate into one frame atlas per unit.
-      const baked = glbClips.map((clip) =>
-        SkeletonAnimationBaker.bakeClip(skinnedMesh, clip, 30)
-      );
-      const frameCount = baked.reduce((sum, c) => sum + c.frameCount, 0);
-      const bakedData = new Float32Array(frameCount * bonesAmount * 8);
-      let dst = 0;
-      for (const b of baked) {
-        bakedData.set(b.data, dst);
-        dst += b.data.length;
-      }
-      unitsData[unitName]!.bakedData = bakedData;
-      unitsData[unitName]!.frameCount = frameCount;
+      // GLB clips exist — bake them (bind-space format, bakeAtlas).
+      const bakeInputs = glbClips.map((clip, index) => ({
+        clip,
+        index,
+        speed: 1.0,
+        loop:
+          clip.name.toLowerCase().includes("idle") ||
+          clip.name.toLowerCase().includes("walk") ||
+          clip.name.toLowerCase().includes("run"),
+      }));
+      const atlas = SkeletonAnimationBaker.bakeAtlas(skinnedMesh, bakeInputs, 30);
+      unitsData[unitName]!.bakedData = atlas.data;
+      unitsData[unitName]!.frameCount = atlas.totalFrames;
     } else {
-      // Legacy .bin matrices -> same (quat, pos) GPU format.
+      // GLB has no embedded clips — convert legacy .bin matrices into the
+      // SAME bind-space (quat, translation) format used by bakeAtlas.
       const result = SkeletonAnimationBaker.decomposeMatrixFrames(
         unitsData[unitName]!.rawMatrices!,
         boneInverses,

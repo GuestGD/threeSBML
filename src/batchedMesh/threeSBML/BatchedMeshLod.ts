@@ -5,6 +5,16 @@ const _playerPos = new THREE.Vector3();
 const _center = new THREE.Vector3();
 const _mat = new THREE.Matrix4();
 
+// Scratch objects for zero-GC unitLookAt / unitMoveTowards
+const _scratchMat4A = new THREE.Matrix4();
+const _scratchMat4B = new THREE.Matrix4();
+const _scratchPos = new THREE.Vector3();
+const _scratchScale = new THREE.Vector3();
+const _scratchQuat = new THREE.Quaternion();
+const _scratchDir = new THREE.Vector3();
+const _scratchTarget = new THREE.Vector3();
+const _worldUp = new THREE.Vector3(0, 1, 0);
+
 interface LodInfoUnit {
   lodDist: Float32Array;
   lodDistSq: Float32Array;
@@ -17,6 +27,8 @@ const META_TEX_WIDTH = 128;
 
 export class BatchedMeshLod extends THREE.BatchedMesh {
   units: UnitsConfig;
+  /** Flat list of unit names for zero-GC index-based iteration. */
+  public readonly unitNames: string[] = [];
   mapIndex: Record<string, number>;
   lodInfo: Record<string, LodInfoUnit>;
   matrices: Record<string, Float32Array>;
@@ -32,6 +44,7 @@ export class BatchedMeshLod extends THREE.BatchedMesh {
     super(maxInstances, maxVertices, maxIndices, material);
 
     this.units = units;
+    this.unitNames = Object.keys(units);
     this.lodGeoIds = {};
     this.instanceIds = {};
     this.mapIndex = {};
@@ -148,10 +161,11 @@ export class BatchedMeshLod extends THREE.BatchedMesh {
   update(camera: THREE.Camera): void {
     const camPos = _playerPos.setFromMatrixPosition(camera.matrixWorld);
 
-    for (const [
-      unitName,
-      { lodDist, lodDistSq, unitDist },
-    ] of Object.entries(this.lodInfo)) {
+    const unitCount = this.unitNames.length;
+    for (let u = 0; u < unitCount; u++) {
+      const unitName = this.unitNames[u];
+      const info = this.lodInfo[unitName];
+      const { lodDist, lodDistSq, unitDist } = info;
       const matrices = this.matrices[unitName];
       const instIds = this.instanceIds[unitName];
       const lodGeo = this.lodGeoIds[unitName];
@@ -217,24 +231,26 @@ export class BatchedMeshLod extends THREE.BatchedMesh {
     return matrix4;
   }
 
-  getMatrix(unitName: string, instanceIndex: number): THREE.Matrix4 | null {
-    if (!this.matrices?.[unitName]) {
-      console.error(`Unit ${unitName} does not exist.`);
-      return null;
-    }
-
-    const matrices = this.matrices[unitName];
+  /**
+   * Reads the instance matrix into an existing Matrix4 (zero-allocation).
+   * Returns false if the unit or instance index is invalid.
+   */
+  getMatrixInto(
+    unitName: string,
+    instanceIndex: number,
+    out: THREE.Matrix4
+  ): boolean {
+    const matrices = this.matrices?.[unitName];
+    if (!matrices) return false;
     const offset = instanceIndex * 16;
-    if (offset < 0 || offset + 15 >= matrices.length) {
-      console.error(
-        `Instance index ${instanceIndex} is out of range for unit ${unitName}.`
-      );
-      return null;
-    }
+    if (offset < 0 || offset + 15 >= matrices.length) return false;
+    out.fromArray(matrices, offset);
+    return true;
+  }
 
-    const matrix4 = new THREE.Matrix4();
-
-    return matrix4.fromArray(this.matrices[unitName], instanceIndex * 16);
+  getMatrix(unitName: string, instanceIndex: number): THREE.Matrix4 | null {
+    const m = new THREE.Matrix4();
+    return this.getMatrixInto(unitName, instanceIndex, m) ? m : null;
   }
 
   setMapIndex(unitName: string, value: number): void {
@@ -282,7 +298,7 @@ export class BatchedMeshLod extends THREE.BatchedMesh {
   unitLookAt(
     unitName: string,
     instanceIndex: number = 0,
-    targetVector: THREE.Vector3 = new THREE.Vector3(0, 0, 0),
+    targetVector: THREE.Vector3,
     rotationOffset: number = Math.PI
   ): void {
     if (!unitName || !targetVector) {
@@ -292,39 +308,28 @@ export class BatchedMeshLod extends THREE.BatchedMesh {
       return;
     }
 
-    const matrix = this.getMatrix(unitName, instanceIndex);
-    if (!matrix) return;
+    if (!this.getMatrixInto(unitName, instanceIndex, _scratchMat4A)) return;
 
-    const position = new THREE.Vector3();
-    const scale = new THREE.Vector3();
-    const quaternion = new THREE.Quaternion();
+    _scratchMat4A.decompose(_scratchPos, _scratchQuat, _scratchScale);
 
-    matrix.decompose(position, quaternion, scale);
+    // Direction to target, flattened to XZ plane
+    _scratchDir.subVectors(targetVector, _scratchPos).setY(0).normalize();
 
-    // Direction to camera/any other Vector3 object, flattened to XZ plane
-    const dir = new THREE.Vector3()
-      .subVectors(targetVector, position)
-      .setY(0)
-      .normalize();
-
-    const lookAtMatrix = new THREE.Matrix4().lookAt(
-      position,
-      position.clone().add(dir),
-      new THREE.Vector3(0, 1, 0) // World up
+    // Build lookAt rotation matrix in scratch space, then apply rotationOffset
+    _scratchMat4B.lookAt(
+      _scratchPos,
+      _scratchTarget.copy(_scratchPos).add(_scratchDir),
+      _worldUp
     );
 
-    lookAtMatrix.multiply(
-      new THREE.Matrix4().makeRotationY(rotationOffset)
-    );
+    _scratchMat4A.makeRotationY(rotationOffset);
+    _scratchMat4B.multiply(_scratchMat4A);
 
-    const lookQuaternion = new THREE.Quaternion().setFromRotationMatrix(
-      lookAtMatrix
-    );
+    _scratchQuat.setFromRotationMatrix(_scratchMat4B);
 
-    const finalMatrix = new THREE.Matrix4();
-    finalMatrix.compose(position, lookQuaternion, scale);
+    _scratchMat4A.compose(_scratchPos, _scratchQuat, _scratchScale);
 
-    this.setMatrix(unitName, instanceIndex, finalMatrix);
+    this.setMatrix(unitName, instanceIndex, _scratchMat4A);
   }
 
   unitMoveTowards(
@@ -340,40 +345,33 @@ export class BatchedMeshLod extends THREE.BatchedMesh {
     const dist = this.getUnitInstanceDistance(unitName, instanceIndex);
     if (stopDistance > 0 && dist !== undefined && dist <= stopDistance) return;
 
-    const matrix = this.getMatrix(unitName, instanceIndex);
-    if (!matrix) return;
+    if (!this.getMatrixInto(unitName, instanceIndex, _scratchMat4A)) return;
 
-    const pos = new THREE.Vector3();
-    const scale = new THREE.Vector3();
-    const quat = new THREE.Quaternion();
-    matrix.decompose(pos, quat, scale);
+    _scratchMat4A.decompose(_scratchPos, _scratchQuat, _scratchScale);
 
     // Keep original Y
-    const currentY = pos.y;
-    const xzTarget = new THREE.Vector3(
-      targetVector.x,
-      currentY,
-      targetVector.z
-    );
+    const currentY = _scratchPos.y;
+    _scratchTarget.set(targetVector.x, currentY, targetVector.z);
 
     // Horizontal lerp
-    pos.lerp(xzTarget, lerpFactor);
+    _scratchPos.lerp(_scratchTarget, lerpFactor);
 
     if (rotateToTarget) {
-      const dir = new THREE.Vector3()
-        .subVectors(xzTarget, pos)
-        .setY(0)
-        .normalize();
+      _scratchDir.subVectors(_scratchTarget, _scratchPos).setY(0).normalize();
 
-      const look = new THREE.Matrix4()
-        .lookAt(pos, pos.clone().add(dir), new THREE.Vector3(0, 1, 0))
-        .multiply(new THREE.Matrix4().makeRotationY(Math.PI));
+      _scratchMat4B.lookAt(
+        _scratchPos,
+        _scratchTarget.copy(_scratchPos).add(_scratchDir),
+        _worldUp
+      );
+      _scratchMat4A.makeRotationY(Math.PI);
+      _scratchMat4B.multiply(_scratchMat4A);
 
-      quat.setFromRotationMatrix(look);
+      _scratchQuat.setFromRotationMatrix(_scratchMat4B);
     }
 
-    const final = new THREE.Matrix4().compose(pos, quat, scale);
-    this.setMatrix(unitName, instanceIndex, final);
+    _scratchMat4A.compose(_scratchPos, _scratchQuat, _scratchScale);
+    this.setMatrix(unitName, instanceIndex, _scratchMat4A);
   }
 
   /**
@@ -406,6 +404,26 @@ export class BatchedMeshLod extends THREE.BatchedMesh {
       mat.compose(pos, quat, scl);
       this.setMatrix(unitName, i, mat);
     }
+  }
+
+  /** 
+   * Full resource cleanup. Releases the instance meta texture and clears
+   * all reference dictionaries. Call this when the scene is destroyed
+   * to avoid VRAM leaks.
+   */
+  dispose(): this {
+    super.dispose();
+
+    this.instanceMetaTexture.dispose();
+
+    this.matrices = {};
+    this.lodInfo = {};
+    this.lodGeoIds = {};
+    this.instanceIds = {};
+    this.mapIndex = {};
+    this.unitNames.length = 0;
+
+    return this;
   }
 }
 

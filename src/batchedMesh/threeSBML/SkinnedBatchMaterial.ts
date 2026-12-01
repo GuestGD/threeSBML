@@ -5,6 +5,8 @@ import type {
   AnimationFrameEvent,
   AnimationMode,
   DistanceStateEvent,
+  DistanceRule,
+  InstanceAnimState,
   MaterialDataUnit,
   SkinnedBatchMaterialOptions,
   UnitAnimationInput,
@@ -25,6 +27,8 @@ const eventMatrix = new THREE.Matrix4();
 
 export class SkinnedBatchMaterial extends THREE.MeshStandardMaterial {
   batchedMesh: BatchedMeshLod | null;
+  /** Flat list of unit names for zero-GC index-based iteration. */
+  public readonly unitNames: string[] = [];
   textures: {
     mapsArray: THREE.Texture | null;
     normalMapsArray: THREE.Texture | null;
@@ -38,7 +42,8 @@ export class SkinnedBatchMaterial extends THREE.MeshStandardMaterial {
   instanceManageArr: Float32Array | null;
   instanceMetaTexture: THREE.DataTexture | null;
   boneAtlas: THREE.DataTexture | null;
-  bindPoseTexture: THREE.DataTexture | null;
+  /** Identity for glTF assets; kept as a uniform for non-identity bind poses. */
+  bindMatrixUniform: THREE.Matrix4;
   maxBones: number;
   unitFrameOffset: Record<string, number>;
   unitFrameCount: Record<string, number>;
@@ -78,7 +83,7 @@ export class SkinnedBatchMaterial extends THREE.MeshStandardMaterial {
     this.instanceMetaTexture = null;
 
     this.boneAtlas = null;
-    this.bindPoseTexture = null;
+    this.bindMatrixUniform = new THREE.Matrix4(); // identity for glTF
     this.maxBones = 0;
     this.unitFrameOffset = {};
     this.unitFrameCount = {};
@@ -86,6 +91,8 @@ export class SkinnedBatchMaterial extends THREE.MeshStandardMaterial {
     this.materialData = {};
 
     this.frameEvents = {};
+
+    this.unitNames = Object.keys(this.unitsData);
 
     this._unitsSetup(this.unitsData);
 
@@ -113,8 +120,6 @@ export class SkinnedBatchMaterial extends THREE.MeshStandardMaterial {
       let framesAmount = 0;
       if (data.bakedData) {
         framesAmount = data.frameCount ?? data.bakedData.length / (bonesAmount * 8);
-      } else if (data.rawMatrices) {
-        framesAmount = data.rawMatrices.length / (bonesAmount * 16);
       }
       unitFrameOffset[name] = totalFrames;
       unitFrameCount[name] = framesAmount;
@@ -126,39 +131,20 @@ export class SkinnedBatchMaterial extends THREE.MeshStandardMaterial {
     this.unitFrameOffset = unitFrameOffset;
     this.unitFrameCount = unitFrameCount;
 
-    // Pass 2 – build one shared boneAtlas and one shared bindPoseTexture.
+    // Pass 2 – build one shared boneAtlas.
     const atlasWidth = Math.max(1, maxBones * 2);
     const atlasHeight = Math.max(1, totalFrames);
     const atlasData = new Float32Array(atlasWidth * atlasHeight * 4); // RGBA
 
-    const bindPoseWidth = Math.max(1, maxBones);
-    const bindPoseHeight = Math.max(1, unitNames.length);
-    const bindPoseData = new Float32Array(bindPoseWidth * bindPoseHeight * 4); // RGBA
-
     Object.entries(unitsData).forEach(([name, data], unitIndex) => {
       const bonesAmount = data.bonesAmount;
-      const boneInverses = data.boneInverses;
-      const bindPos = SkeletonAnimationBaker.computeBindWorldPositionsFromInverses(
-        boneInverses
-      );
 
-      let frameData: Float32Array;
-      let frameCount: number;
-      if (data.bakedData) {
-        frameData = data.bakedData;
-        frameCount = data.frameCount ?? frameData.length / (bonesAmount * 8);
-      } else if (data.rawMatrices) {
-        const result = SkeletonAnimationBaker.decomposeMatrixFrames(
-          data.rawMatrices,
-          boneInverses,
-          bonesAmount
-        );
-        frameData = result.data;
-        frameCount = result.frameCount;
-      } else {
-        frameData = new Float32Array(0);
-        frameCount = 0;
+      const frameData = data.bakedData;
+      if (!frameData) {
+        console.warn(`[SkinnedBatchMaterial] No bakedData for unit "${name}"`);
+        return;
       }
+      const frameCount = data.frameCount ?? frameData.length / (bonesAmount * 8);
 
       const offset = unitFrameOffset[name];
       const floatsPerBone = 8; // quat(4) + translation(4)
@@ -185,13 +171,19 @@ export class SkinnedBatchMaterial extends THREE.MeshStandardMaterial {
         }
       }
 
-      // Bind-pose pivot column for this unit (y = unitIndex row).
-      for (let b = 0; b < bonesAmount; b++) {
-        const bpOffset = (b * bindPoseHeight + unitIndex) * 4;
-        bindPoseData[bpOffset + 0] = bindPos[b * 3 + 0];
-        bindPoseData[bpOffset + 1] = bindPos[b * 3 + 1];
-        bindPoseData[bpOffset + 2] = bindPos[b * 3 + 2];
-        bindPoseData[bpOffset + 3] = 1.0;
+      // Pre-allocate flat instance state array (zero-GC per frame).
+      const instancesAmount = data.instancesAmount;
+      const instanceStatesList: InstanceAnimState[] = [];
+      for (let i = 0; i < instancesAmount; i++) {
+        instanceStatesList.push({
+          animName: "",
+          mode: "loop",
+          speed: 0,
+          currentTime: 0,
+          currentFrame: 0,
+          nextFrame: 0,
+          mixFactor: 0,
+        });
       }
 
       this.materialData[name] = {
@@ -200,6 +192,8 @@ export class SkinnedBatchMaterial extends THREE.MeshStandardMaterial {
         frameCount,
         unitFrameOffset: offset,
         animations: {},
+        instanceStatesList,
+        distanceRules: [],
       };
     });
 
@@ -217,19 +211,6 @@ export class SkinnedBatchMaterial extends THREE.MeshStandardMaterial {
     boneAtlas.generateMipmaps = false;
     this.boneAtlas = boneAtlas;
 
-    const bindPoseTexture = new THREE.DataTexture(
-      bindPoseData,
-      bindPoseWidth,
-      bindPoseHeight,
-      THREE.RGBAFormat,
-      THREE.FloatType
-    );
-    bindPoseTexture.needsUpdate = true;
-    bindPoseTexture.flipY = false;
-    bindPoseTexture.minFilter = THREE.NearestFilter;
-    bindPoseTexture.magFilter = THREE.NearestFilter;
-    bindPoseTexture.generateMipmaps = false;
-    this.bindPoseTexture = bindPoseTexture;
   }
   /* ------------------------------------------------------------- */
   /* ------------------------------------------------------------- */
@@ -310,8 +291,8 @@ export class SkinnedBatchMaterial extends THREE.MeshStandardMaterial {
         uniform sampler2D instanceManageTexture;
         uniform vec2 animLodDistance;
         uniform sampler2D instanceMetaTexture;
-        uniform sampler2D boneAtlas;
-        uniform sampler2D bindPoseTexture;
+        uniform sampler2D boneTexture;
+        uniform mat4 bindMatrix;
 
         attribute vec4 skinIndex;
         attribute vec4 skinWeight;
@@ -319,34 +300,17 @@ export class SkinnedBatchMaterial extends THREE.MeshStandardMaterial {
         varying vec2 vUv;
       `;
 
-      // Shared bone skinning functions (quaternion + pivot-space translation).
+      // Shared bone skinning functions (bind space).
       // Replaces the old mat4 getBoneMatrix / skinVertex* pipeline.
       const skinningFunctions = `
-        vec3 rotateByQuat(vec4 q, vec3 v) {
+        vec3 sbmlRotateByQuat(vec4 q, vec3 v) {
           return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
         }
 
-        void getBlendedBoneTransform(int boneIndex, float frameA, float frameB, float mixFactor, float unitIndex,
-                                     out vec4 outQ, out vec3 outT, out vec3 outBindPos) {
-          int x = boneIndex * 2;
-          vec4 qA = texelFetch(boneAtlas, ivec2(x, int(frameA + 0.5)), 0);
-          vec4 tA = texelFetch(boneAtlas, ivec2(x + 1, int(frameA + 0.5)), 0);
-          vec4 qB = texelFetch(boneAtlas, ivec2(x, int(frameB + 0.5)), 0);
-          vec4 tB = texelFetch(boneAtlas, ivec2(x + 1, int(frameB + 0.5)), 0);
-          vec3 bindPos = texelFetch(bindPoseTexture, ivec2(boneIndex, int(unitIndex + 0.5)), 0).xyz;
-          // shortest-arc correction for NLERP crossfade
-          vec4 qBcorr = dot(qA, qB) < 0.0 ? -qB : qB;
-          outQ = normalize(mix(qA, qBcorr, mixFactor));
-          outT = mix(tA.xyz, tB.xyz, mixFactor);
-          outBindPos = bindPos;
-        }
-
-        void getSingleBoneTransform(int boneIndex, float frame, float unitIndex,
-                                    out vec4 outQ, out vec3 outT, out vec3 outBindPos) {
-          int x = boneIndex * 2;
-          outQ = texelFetch(boneAtlas, ivec2(x, int(frame + 0.5)), 0);
-          outT = texelFetch(boneAtlas, ivec2(x + 1, int(frame + 0.5)), 0).xyz;
-          outBindPos = texelFetch(bindPoseTexture, ivec2(boneIndex, int(unitIndex + 0.5)), 0).xyz;
+        void sbmlGetBoneSkinning(int boneIndex, int yFrame, out vec4 outQ, out vec3 outT) {
+          int xQ = boneIndex * 2;
+          outQ = texelFetch(boneTexture, ivec2(xQ, yFrame), 0);
+          outT = texelFetch(boneTexture, ivec2(xQ + 1, yFrame), 0).xyz;
         }
 
         vec3 getInstanceData(float index, float textureHeight) {
@@ -373,11 +337,11 @@ export class SkinnedBatchMaterial extends THREE.MeshStandardMaterial {
       shader.uniforms.animLodDistance = {
         value: this.animLodDistance || new THREE.Vector2(2000, 5000),
       };
-      shader.uniforms.boneAtlas = {
+      shader.uniforms.boneTexture = {
         value: this.boneAtlas,
       };
-      shader.uniforms.bindPoseTexture = {
-        value: this.bindPoseTexture,
+      shader.uniforms.bindMatrix = {
+        value: this.bindMatrixUniform,
       };
       shader.uniforms.maps = { value: this.textures.mapsArray };
       shader.uniforms.normalMaps = { value: this.textures.normalMapsArray };
@@ -430,109 +394,57 @@ export class SkinnedBatchMaterial extends THREE.MeshStandardMaterial {
         vMapIndex = mapIndex;
         vUv = uv;
 
-        // --- bone transform cache (reused by <begin_vertex>) ---
-        vec4 g_boneQ[4];
-        vec3 g_boneT[4];
-        vec3 g_boneBP[4];
-        float g_w[4];
-        int g_boneCount = 0;
+        // --- skin normal: bind space -> animated space (B3.2) ---
+        {
+          int yFrame = int(instanceData.x);
+          vec3 bindN = (bindMatrix * vec4(objectNormal, 0.0)).xyz;
 
-        if (dist2 >= lodFar) {
-          // far – 1 bone, no interpolation (skinIndex.x is strongest after CPU sort)
-          vec4 q;
-          vec3 t;
-          vec3 bp;
-          getSingleBoneTransform(int(skinIndex.x), instanceData.x, unitIndex, q, t, bp);
-          g_boneQ[0] = q;
-          g_boneT[0] = t;
-          g_boneBP[0] = bp;
-          g_w[0] = 1.0;
-          g_boneCount = 1;
-        } else if (dist2 >= lodClose) {
-          // mid – 2 strongest bones (CPU pre-sorted), interpolated
-          vec4 q0, q1;
-          vec3 t0, t1;
-          vec3 bp0, bp1;
-          getBlendedBoneTransform(
-            int(skinIndex.x),
-            instanceData.x,
-            instanceData.y,
-            instanceData.z,
-            unitIndex,
-            q0,
-            t0,
-            bp0
-          );
-          getBlendedBoneTransform(
-            int(skinIndex.y),
-            instanceData.x,
-            instanceData.y,
-            instanceData.z,
-            unitIndex,
-            q1,
-            t1,
-            bp1
-          );
-          g_boneQ[0] = q0;
-          g_boneT[0] = t0;
-          g_boneBP[0] = bp0;
-          g_w[0] = skinWeight.x;
-          g_boneQ[1] = q1;
-          g_boneT[1] = t1;
-          g_boneBP[1] = bp1;
-          g_w[1] = skinWeight.y;
-          g_boneCount = 2;
-        } else {
-          // close – 4 bones, interpolated (CPU pre-sorted by weight)
-          for (int k = 0; k < 4; k++) {
-            vec4 q;
-            vec3 t;
-            vec3 bp;
-            getBlendedBoneTransform(
-              int(skinIndex[k]),
-              instanceData.x,
-              instanceData.y,
-              instanceData.z,
-              unitIndex,
-              q,
-              t,
-              bp
-            );
-            g_boneQ[k] = q;
-            g_boneT[k] = t;
-            g_boneBP[k] = bp;
-            g_w[k] = skinWeight[k];
-          }
-          g_boneCount = 4;
-        }
+          vec4 q0; vec3 t0;
+          vec4 q1; vec3 t1;
+          vec4 q2; vec3 t2;
+          vec4 q3; vec3 t3;
+          sbmlGetBoneSkinning(int(skinIndex.x), yFrame, q0, t0);
+          sbmlGetBoneSkinning(int(skinIndex.y), yFrame, q1, t1);
+          sbmlGetBoneSkinning(int(skinIndex.z), yFrame, q2, t2);
+          sbmlGetBoneSkinning(int(skinIndex.w), yFrame, q3, t3);
 
-        // --- skin normal: object (bind-pose) space -> animated space ---
-        vec3 skinnedNormal = vec3(0.0);
-        for (int k = 0; k < 4; k++) {
-          if (k >= g_boneCount) break;
-          skinnedNormal += rotateByQuat(g_boneQ[k], objectNormal) * g_w[k];
-        }
-        if (dot(skinnedNormal, skinnedNormal) > 1e-6) {
-          objectNormal = normalize(skinnedNormal);
+          vec3 skinnedN =
+              sbmlRotateByQuat(q0, bindN) * skinWeight.x
+            + sbmlRotateByQuat(q1, bindN) * skinWeight.y
+            + sbmlRotateByQuat(q2, bindN) * skinWeight.z
+            + sbmlRotateByQuat(q3, bindN) * skinWeight.w;
+
+          objectNormal = normalize(skinnedN);
         }
         `
       );
 
-      // Skinned position: reuse cached bone transforms (no extra texelFetch).
+      // Skinned position: bind-space skinning (B3.3).
       shader.vertexShader = shader.vertexShader.replace(
         `#include <begin_vertex>`,
         `
-        vec3 pos = position;
-        vec3 skinnedPos = vec3(0.0);
-        for (int k = 0; k < 4; k++) {
-          if (k >= g_boneCount) break;
-          skinnedPos +=
-            (g_boneBP[k] +
-             rotateByQuat(g_boneQ[k], pos - g_boneBP[k]) +
-             g_boneT[k]) *
-            g_w[k];
+        #include <begin_vertex>
+        {
+          int yFrame = int(instanceData.x);
+          vec3 bindV = (bindMatrix * vec4(transformed, 1.0)).xyz;
+
+          vec4 q0; vec3 t0;
+          vec4 q1; vec3 t1;
+          vec4 q2; vec3 t2;
+          vec4 q3; vec3 t3;
+          sbmlGetBoneSkinning(int(skinIndex.x), yFrame, q0, t0);
+          sbmlGetBoneSkinning(int(skinIndex.y), yFrame, q1, t1);
+          sbmlGetBoneSkinning(int(skinIndex.z), yFrame, q2, t2);
+          sbmlGetBoneSkinning(int(skinIndex.w), yFrame, q3, t3);
+
+          vec3 skinned =
+              (sbmlRotateByQuat(q0, bindV) + t0) * skinWeight.x
+            + (sbmlRotateByQuat(q1, bindV) + t1) * skinWeight.y
+            + (sbmlRotateByQuat(q2, bindV) + t2) * skinWeight.z
+            + (sbmlRotateByQuat(q3, bindV) + t3) * skinWeight.w;
+
+          transformed = skinned;
         }
-        vec3 transformed = skinnedPos;
         `
       );
       shader.fragmentShader = shader.fragmentShader.replace(
@@ -728,24 +640,7 @@ export class SkinnedBatchMaterial extends THREE.MeshStandardMaterial {
     instanceDataArr[finalOffset + 2] = 0;
     instanceDataArr[finalOffset + 3] = speed;
 
-    // Store animation metadata
-    let instanceStates = this.materialData[unitName].instanceStates;
-    if (!instanceStates) {
-      instanceStates = {} as NonNullable<MaterialDataUnit["instanceStates"]>;
-      this.materialData[unitName].instanceStates = instanceStates;
-    }
-
-    instanceStates[localInstanceId] ??= {
-      animName: "",
-      mode: "loop",
-      speed: 0,
-      currentTime: 0,
-      currentFrame: 0,
-      nextFrame: 0,
-      mixFactor: 0,
-    };
-
-    const state = instanceStates[localInstanceId];
+    const state = this.materialData[unitName].instanceStatesList[localInstanceId];
 
     Object.assign(state, {
       animName,
@@ -828,10 +723,20 @@ export class SkinnedBatchMaterial extends THREE.MeshStandardMaterial {
     instanceDataArr[finalOffset + 2] = 0; // mix factor
     instanceDataArr[finalOffset + 3] = 0; // speed
 
-    // Remove the instance state if it exists
-    if (this.materialData[unitName].instanceStates) {
-      delete this.materialData[unitName].instanceStates[localInstanceId];
-    }
+    // Reset the instance state to default (flat array, no delete needed)
+    const state = this.materialData[unitName].instanceStatesList[localInstanceId];
+    state.animName = "";
+    state.mode = "loop";
+    state.speed = 0;
+    state.currentTime = 0;
+    state.currentFrame = 0;
+    state.nextFrame = 0;
+    state.mixFactor = 0;
+    state.currentDistanceState = null;
+    state.currentState = "default";
+    state.lastDistanceState = null;
+    state.transitionTriggered = false;
+    state.transitionActive = false;
 
     instanceDataTexture.needsUpdate = true;
   }
@@ -871,8 +776,8 @@ export class SkinnedBatchMaterial extends THREE.MeshStandardMaterial {
     }
 
     // Get the current animation state
-    const state = this.materialData[unitName].instanceStates?.[localInstanceId];
-    if (!state) {
+    const state = this.materialData[unitName].instanceStatesList[localInstanceId];
+    if (!state.animName) {
       console.warn(`No active animation for instance ${localInstanceId}`);
       return;
     }
@@ -906,8 +811,8 @@ export class SkinnedBatchMaterial extends THREE.MeshStandardMaterial {
     }
 
     // Get the current animation state
-    const state = this.materialData[unitName].instanceStates?.[localInstanceId];
-    if (!state) {
+    const state = this.materialData[unitName].instanceStatesList[localInstanceId];
+    if (!state.animName) {
       console.warn(`No paused animation for instance ${localInstanceId}`);
       return;
     }
@@ -940,7 +845,7 @@ export class SkinnedBatchMaterial extends THREE.MeshStandardMaterial {
       return false;
     }
 
-    const state = this.materialData[unitName].instanceStates?.[localInstanceId];
+    const state = this.materialData[unitName].instanceStatesList[localInstanceId];
     if (!state) return false;
 
     // Speed 0 = paused
@@ -977,7 +882,7 @@ export class SkinnedBatchMaterial extends THREE.MeshStandardMaterial {
       return false;
     }
 
-    const state = this.materialData[unitName].instanceStates?.[localInstanceId];
+    const state = this.materialData[unitName].instanceStatesList[localInstanceId];
     return !!(state && state.animName && state.speed > 0);
   }
   /* ------------------------------------------------------------- */
@@ -1010,7 +915,7 @@ export class SkinnedBatchMaterial extends THREE.MeshStandardMaterial {
     if (!transitionClipName || !targetAnimName) return;
 
     const currentAnim =
-      this.materialData[unitName].instanceStates?.[localInstanceId]?.animName;
+      this.materialData[unitName].instanceStatesList[localInstanceId]?.animName;
 
     if (currentAnim === targetAnimName) return;
 
@@ -1106,15 +1011,9 @@ export class SkinnedBatchMaterial extends THREE.MeshStandardMaterial {
   /* ------------------------------------------------------------- */
   /* ------------------------------------------------------------- */
   getInstanceAnimationData(unitName: string, instanceIndex: number): string | undefined {
-    if (
-      !this.materialData ||
-      !this.materialData[unitName] ||
-      !this.materialData[unitName].instanceStates ||
-      !(instanceIndex in this.materialData[unitName].instanceStates)
-    )
-      return;
+    if (!this.materialData || !this.materialData[unitName]) return;
 
-    return this.materialData[unitName].instanceStates[instanceIndex].animName;
+    return this.materialData[unitName].instanceStatesList[instanceIndex]?.animName;
   }
 
   /* ------------------------------------------------------------- */
@@ -1141,23 +1040,25 @@ export class SkinnedBatchMaterial extends THREE.MeshStandardMaterial {
     const instanceDataTexture = this.instanceManageTexture!;
     const instanceDataArr = this.instanceManageArr!;
 
-    Object.entries(this.materialData).forEach(([unitName, unitData]) => {
-      if (!unitData.instanceStates) return;
+    const unitCount = this.unitNames.length;
+    for (let u = 0; u < unitCount; u++) {
+      const unitName = this.unitNames[u];
+      const unitData = this.materialData[unitName];
+      const statesList = unitData.instanceStatesList;
+      if (!statesList) continue;
 
       const unitOffset =
         unitData.unitIndex! * this.unitsData[unitName].instancesAmount * 4;
+      const unitFrameOff = unitData.unitFrameOffset ?? 0;
 
-      Object.entries(unitData.instanceStates).forEach(([instanceId, state]) => {
-        const instanceOffset = parseInt(instanceId) * 4;
-        const finalOffset = unitOffset + instanceOffset;
-        const instanceIndex = parseInt(instanceId);
-        const unitFrameOff = unitData.unitFrameOffset ?? 0;
-
-        if (!state) return;
+      const count = statesList.length;
+      for (let i = 0; i < count; i++) {
+        const state = statesList[i];
+        if (!state || !state.animName) continue;
 
         // Normal animation update
         const anim = unitData.animations?.[state.animName];
-        if (!anim) return;
+        if (!anim) continue;
 
         // Store previous time for event checking
         const prevTime = state.currentTime;
@@ -1213,14 +1114,14 @@ export class SkinnedBatchMaterial extends THREE.MeshStandardMaterial {
         }
 
         const matrixArray = batchedMesh?.matrices?.[unitName];
-        const offset = instanceIndex * 16;
+        const offset = i * 16;
 
         if (prevRelativeFrame !== relativeFrame) {
           const eventKey = `${unitName}|${state.animName}|${relativeFrame}`;
           if (this.frameEvents[eventKey]) {
             this.frameEvents[eventKey]({
               unitName,
-              instanceId: instanceIndex,
+              instanceId: i,
               animName: state.animName,
               frame: relativeFrame,
               absoluteFrame: anim.isReversed
@@ -1232,8 +1133,7 @@ export class SkinnedBatchMaterial extends THREE.MeshStandardMaterial {
                 ? eventMatrix.fromArray(matrixArray, offset)
                 : null,
               distance:
-                batchedMesh?.lodInfo[unitName].unitDist[instanceIndex] ??
-                null,
+                batchedMesh?.lodInfo[unitName].unitDist[i] ?? null,
             });
           }
 
@@ -1241,7 +1141,7 @@ export class SkinnedBatchMaterial extends THREE.MeshStandardMaterial {
           if (this._transitionEvents[privateEventKey]) {
             this._transitionEvents[privateEventKey]({
               unitName,
-              instanceId: instanceIndex,
+              instanceId: i,
               animName: state.animName,
               frame: relativeFrame,
               absoluteFrame: anim.isReversed
@@ -1253,8 +1153,7 @@ export class SkinnedBatchMaterial extends THREE.MeshStandardMaterial {
                 ? eventMatrix.fromArray(matrixArray, offset)
                 : null,
               distance:
-                batchedMesh?.lodInfo[unitName].unitDist[instanceIndex] ??
-                null,
+                batchedMesh?.lodInfo[unitName].unitDist[i] ?? null,
             });
             // Remove the private event after triggering
             this._removeTransitionEvent(
@@ -1267,15 +1166,16 @@ export class SkinnedBatchMaterial extends THREE.MeshStandardMaterial {
 
         state.localFrame = relativeFrame;
 
-        this._checkStates(unitName, instanceIndex);
+        this._checkStates(unitName, i);
 
         // Update instance data texture (global rows in the shared boneAtlas)
+        const finalOffset = unitOffset + i * 4;
         instanceDataArr[finalOffset] = state.currentFrame + unitFrameOff;
         instanceDataArr[finalOffset + 1] = state.nextFrame + unitFrameOff;
         instanceDataArr[finalOffset + 2] = state.mixFactor;
         instanceDataArr[finalOffset + 3] = state.speed;
-      });
-    });
+      }
+    }
 
     instanceDataTexture.needsUpdate = true;
   }
@@ -1289,37 +1189,32 @@ export class SkinnedBatchMaterial extends THREE.MeshStandardMaterial {
       !unitName ||
       !instanceId ||
       !stateName ||
-      !this.materialData?.[unitName]?.instanceStates?.[instanceId]
+      !this.materialData?.[unitName]?.instanceStatesList?.[instanceId]
     )
       return;
 
-    const unitStates = this.materialData[unitName].instanceStates!;
+    const state = this.materialData[unitName].instanceStatesList[instanceId];
 
-    if (!unitStates[instanceId].currentDistanceState) {
-      Object.assign(unitStates[instanceId], {
-        currentDistanceState: null,
-        currentState: "default",
-        lastDistanceState: null,
-        transitionTriggered: false,
-        transitionActive: false,
-      });
+    if (!state.currentDistanceState) {
+      state.currentDistanceState = null;
+      state.currentState = "default";
+      state.lastDistanceState = null;
+      state.transitionTriggered = false;
+      state.transitionActive = false;
     }
 
-    unitStates[instanceId].currentState = stateName || "";
+    state.currentState = stateName || "";
   }
 
   getState(unitName: string, instanceId: number): string | undefined {
     if (
       !unitName ||
       !instanceId ||
-      !this.materialData?.[unitName]?.instanceStates?.[instanceId]?.currentState
+      !this.materialData?.[unitName]?.instanceStatesList?.[instanceId]?.currentState
     )
       return;
 
-    const unitState =
-      this.materialData[unitName].instanceStates[instanceId].currentState;
-
-    return unitState;
+    return this.materialData[unitName].instanceStatesList[instanceId].currentState;
   }
 
   setDistanceState(
@@ -1341,7 +1236,7 @@ export class SkinnedBatchMaterial extends THREE.MeshStandardMaterial {
       return;
     }
 
-    this.materialData[unitName].stateTypes ??= { distance: {} };
+    const unitData = this.materialData[unitName];
 
     const { distName, min = 0, max = Infinity, states = {} } = config;
 
@@ -1359,205 +1254,145 @@ export class SkinnedBatchMaterial extends THREE.MeshStandardMaterial {
       };
     }
 
-    this.materialData[unitName].stateTypes.distance[distName] = {
+    unitData.distanceRules.push({
       distName,
       min,
       max,
       states: processedStates,
       logic: callBack,
-    };
+    });
   }
-  getDistanceState(
-    unitName: string,
-    instanceId: number
-  ): { instanceStates: MaterialDataUnit["instanceStates"] } | undefined {
-    if (!this.batchedMesh) {
-      console.warn("Set batched mesh first!");
-      return;
-    }
-    if (
-      !this.materialData?.[unitName]?.stateTypes ||
-      !unitName ||
-      !instanceId
-    )
-      return;
-    if (!this.materialData?.[unitName]?.instanceStates?.[instanceId]) return;
-
-    const { batchedMesh } = this;
-    const unitLodInfo = batchedMesh.lodInfo?.[unitName];
-
-    if (!unitLodInfo?.unitDist) return;
-
-    const unitStateTypes = this.materialData[unitName].stateTypes;
-    const unitStates = this.materialData[unitName].instanceStates;
-
-    if (!unitStateTypes?.distance) {
-      console.warn("Use setDistanceState first!");
-      return;
-    }
-
-    if (!unitStates![instanceId].currentDistanceState) {
-      Object.assign(unitStates![instanceId], {
-        currentDistanceState: null,
-        currentState: "default",
-        lastDistanceState: null,
-        transitionTriggered: false,
-        transitionActive: false,
-      });
-    }
-
-    const instanceStates = unitStates![instanceId];
-
-    const currentInstanceDistance = unitLodInfo.unitDist[instanceId];
-    const statesDistance = unitStateTypes.distance;
-
-    const [newState] =
-      Object.entries(statesDistance).find(
-        ([_, data]) =>
-          currentInstanceDistance <= data.max &&
-          currentInstanceDistance >= data.min
-      ) || [];
-
-    if (newState && instanceStates.currentDistanceState !== newState) {
-      instanceStates.lastDistanceState =
-        instanceStates.currentDistanceState || newState;
-
-      instanceStates.currentDistanceState = newState;
-    }
-
-    return {
-      instanceStates,
-    };
-  }
-
-  _checkStates(unitName: string, instanceId: number): void {
-    if (!this.materialData[unitName]) {
+  _checkStates(unitName: string, instanceIndex: number): void {
+    const unitData = this.materialData[unitName];
+    if (!unitData) {
       console.warn(`Unit ${unitName} not found`);
       return;
     }
 
-    if (!this.materialData[unitName]?.stateTypes) {
-      return;
+    const state = unitData.instanceStatesList[instanceIndex];
+    if (!state) return;
+
+    const batchedMesh = this.batchedMesh;
+    if (!batchedMesh) return;
+
+    const unitLodInfo = batchedMesh.lodInfo?.[unitName];
+    if (!unitLodInfo?.unitDist) return;
+
+    const distanceRules = unitData.distanceRules;
+    if (!distanceRules || distanceRules.length === 0) return;
+
+    const currentDistance = unitLodInfo.unitDist[instanceIndex];
+
+    // Zero-GC: linear scan over flat distanceRules array instead of Object.entries().find()
+    let matchedRule: DistanceRule | null = null;
+    for (let r = 0; r < distanceRules.length; r++) {
+      const rule = distanceRules[r];
+      if (currentDistance >= rule.min && currentDistance <= rule.max) {
+        matchedRule = rule;
+        break;
+      }
     }
 
-    const distanceResult = this.getDistanceState(unitName, instanceId);
-    if (!distanceResult) return;
-    const instanceStates = distanceResult.instanceStates;
-    if (!instanceStates) return;
+    if (!matchedRule) return;
 
-    const { currentDistanceState, currentState } = instanceStates[instanceId]!;
+    const newDistanceState = matchedRule.distName;
+    if (state.currentDistanceState !== newDistanceState) {
+      state.lastDistanceState = state.currentDistanceState ?? null;
+      state.currentDistanceState = newDistanceState;
+    }
 
-    if (instanceStates) {
-      const unitStates = this.materialData[unitName].stateTypes!;
+    const currentAnim = state.animName;
+    const currentState = state.currentState || "default";
 
-      const statesDistance = unitStates.distance;
+    const currentStateData = matchedRule.states[currentState];
+    if (!currentStateData || !currentStateData.anim) return;
 
+    // setDistanceState callback is here (uses pre-allocated _stateEvent, zero allocation)
+    if (matchedRule.logic) {
+      const matrixArray = batchedMesh.matrices?.[unitName];
+      const offset = instanceIndex * 16;
+
+      _stateEvent.unitName = unitName;
+      _stateEvent.instanceId = instanceIndex;
+      _stateEvent.matrix!.fromArray(matrixArray!, offset);
+      _stateEvent.distance = currentDistance ?? null;
+      _stateEvent.distanceState = newDistanceState;
+      _stateEvent.stateName = currentState;
+      _stateEvent.animName = currentAnim;
+      _stateEvent.speed = state.speed;
+      _stateEvent.custom = state;
+
+      matchedRule.logic(_stateEvent);
+    }
+
+    // Transition logic is here
+    const finalAnimName = currentStateData.anim;
+    const finalAnimSpeed = Number(currentStateData.speed) || 0.5;
+    const finalAnimMode = currentStateData.mode || "loop";
+
+    if (currentAnim === finalAnimName) return;
+
+    const isCurrentAnimTransit =
+      unitData.animations?.[currentAnim]?.isTransit;
+
+    const currentFrameLocal = state.localFrame;
+    const currentAnimLastFrame =
+      (unitData.animations?.[currentAnim]?.frameCount ?? 0) - 2;
+
+    if (!state.transitionTriggered && !state.transitionActive) {
       if (
-        !currentState &&
-        !statesDistance?.[currentDistanceState!]?.states?.default
+        !isCurrentAnimTransit &&
+        currentFrameLocal !== undefined &&
+        currentFrameLocal >= currentAnimLastFrame
       ) {
-        console.warn("Set default or any other state in setDistanceState");
-        return;
+        state.transitionTriggered = true;
+        state.transitionActive = true;
+
+        this.pauseAnimation(unitName, instanceIndex);
+
+        const currentAnimTransition =
+          unitData.animations?.[currentAnim]?.transitions?.[finalAnimName];
+
+        if (!currentAnimTransition) return;
+
+        this.playAnimation(unitName, instanceIndex, currentAnimTransition, "once", 1.5);
       }
-
-      const currentAnim =
-        this.materialData[unitName].instanceStates?.[instanceId]?.animName;
-
-      if (
-        !currentDistanceState ||
-        !statesDistance?.[currentDistanceState!]?.states?.[currentState!]?.anim
-      ) {
-        return;
-      }
-
-      const currentStateData =
-        statesDistance[currentDistanceState].states[currentState!];
-
-      // setDistanceState callback is here
-      if (statesDistance[currentDistanceState].logic) {
-        const { batchedMesh } = this;
-        const matrixArray = batchedMesh?.matrices?.[unitName];
-        const offset = instanceId * 16;
-
-        _stateEvent.unitName = unitName;
-        _stateEvent.instanceId = instanceId;
-        _stateEvent.matrix!.fromArray(matrixArray!, offset);
-        _stateEvent.distance =
-          batchedMesh?.lodInfo[unitName]?.unitDist?.[instanceId] ?? null;
-        _stateEvent.distanceState = currentDistanceState || "";
-        _stateEvent.stateName = currentState || "";
-        _stateEvent.animName = currentAnim || "";
-        _stateEvent.speed =
-          this.materialData[unitName].instanceStates?.[instanceId]?.speed ?? 0;
-        _stateEvent.custom =
-          this.materialData[unitName].instanceStates?.[instanceId];
-
-        statesDistance[currentDistanceState].logic(_stateEvent);
-      }
-
-      // Transition logic is here
-      const finalAnimName = currentStateData.anim;
-      const finalAnimSpeed = currentStateData.speed || 0.5;
-      const finalAnimMode = currentStateData.mode || "loop";
-
-      if (currentAnim === finalAnimName) return;
-
-      const isCurrentAnimTransit =
-        this.materialData[unitName].animations?.[currentAnim!]?.isTransit;
-
-      const currentFrameLocal =
-        this.materialData[unitName].instanceStates?.[instanceId]?.localFrame;
-
-      const currentAnimLastFrame =
-        (this.materialData[unitName].animations?.[currentAnim!]?.frameCount ??
-          0) -
-        2;
-
-      const instState = instanceStates[instanceId]!;
-      const { transitionTriggered, transitionActive } = instState;
-
-      if (!transitionTriggered && !transitionActive) {
-        if (
-          !isCurrentAnimTransit &&
-          currentFrameLocal !== undefined &&
-          currentFrameLocal >= currentAnimLastFrame
-        ) {
-          instState.transitionTriggered ||= true;
-          instState.transitionActive ||= true;
-
-          this.pauseAnimation(unitName, instanceId);
-
-          const currentAnimTransition =
-            this.materialData[unitName].animations?.[currentAnim!]?.transitions?.[
-              finalAnimName
-            ];
-
-          if (!currentAnimTransition) return;
+    } else if (state.transitionTriggered && state.transitionActive) {
+      if (isCurrentAnimTransit) {
+        if (currentFrameLocal !== undefined && currentFrameLocal >= currentAnimLastFrame) {
+          state.transitionTriggered = false;
+          state.transitionActive = false;
 
           this.playAnimation(
             unitName,
-            instanceId,
-            currentAnimTransition,
-            "once",
-            1.5
+            instanceIndex,
+            finalAnimName,
+            finalAnimMode,
+            finalAnimSpeed
           );
-        }
-      } else if (transitionTriggered && transitionActive) {
-        if (isCurrentAnimTransit) {
-          if (currentFrameLocal !== undefined && currentFrameLocal >= currentAnimLastFrame) {
-            instState.transitionTriggered = false;
-            instState.transitionActive = false;
-
-            this.playAnimation(
-              unitName,
-              instanceId,
-              finalAnimName,
-              finalAnimMode,
-              Number(finalAnimSpeed)
-            );
-          }
         }
       }
     }
+  }
+
+  /** 
+   * Full resource cleanup. Releases GPU textures and clears all references.
+   * Call this when the scene/material is destroyed to avoid VRAM leaks.
+   */
+  dispose(): void {
+    super.dispose();
+
+    this.boneAtlas?.dispose();
+    this.instanceManageTexture?.dispose();
+
+    this.boneAtlas = null;
+    this.instanceManageTexture = null;
+    this.instanceManageArr = null;
+
+    this.frameEvents = {};
+    this._transitionEvents = {};
+    this.materialData = {};
+    this.unitNames.length = 0;
+    this.batchedMesh = null;
   }
 }

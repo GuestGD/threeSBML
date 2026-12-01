@@ -30,19 +30,17 @@ export type UnitsConfig = Record<string, LodUnitConfig>;
 /**
  * Input data used to build bone animation textures for a skinned unit.
  *
- * Animation frames are provided in one of two (mutually exclusive) ways:
- *  - `rawMatrices`  : legacy .bin matrices (mat4, 16 floats per bone per frame),
- *                     converted internally by SkeletonAnimationBaker.decomposeMatrixFrames.
- *  - `bakedData`    : pre-baked (quat, pos) data (8 floats per bone per frame)
- *                     produced by SkeletonAnimationBaker.bakeClip / decomposeMatrixFrames.
+ * Animation frames are provided as pre-baked (quat, pos) data
+ * (8 floats per bone per frame) produced by SkeletonAnimationBaker.bakeClip / bakeAtlas.
  */
 export interface UnitAnimationInput {
+  /** Legacy .bin matrices (mat4, 16 floats per bone per frame). */
   rawMatrices?: Float32Array;
   bakedData?: Float32Array;
   boneInverses: THREE.Matrix4[];
   bonesAmount: number;
   instancesAmount: number;
-  /** Total amount of frames in `bakedData` / `rawMatrices` for this unit. */
+  /** Total amount of frames in `bakedData` for this unit. */
   frameCount?: number;
 }
 
@@ -116,6 +114,41 @@ export interface AudioSourcePool {
 /**
  * Per-unit runtime data held by SkinnedBatchMaterial.
  */
+/** 
+ * Per-instance animation state stored in a flat array (indexed by local instance id).
+ * Zero-GC: no per-frame object creation.
+ */
+export interface InstanceAnimState {
+  animName: string;
+  mode: AnimationMode;
+  speed: number;
+  currentTime: number;
+  currentFrame: number;
+  nextFrame: number;
+  mixFactor: number;
+  localFrame?: number;
+  currentDistanceState?: string | null;
+  currentState?: string;
+  lastDistanceState?: string | null;
+  transitionTriggered?: boolean;
+  transitionActive?: boolean;
+}
+
+/** 
+ * A single distance-based state rule stored in a flat array.
+ * Zero-GC: no per-frame object creation, linear scan instead of Object.entries().find().
+ */
+export interface DistanceRule {
+  distName: string;
+  min: number;
+  max: number;
+  states: Record<string, { anim: string; mode: AnimationMode; speed: string | number }>;
+  logic: ((e: DistanceStateEvent) => void) | null;
+}
+
+/** 
+ * Per-unit runtime data held by SkinnedBatchMaterial.
+ */
 export interface MaterialDataUnit {
   boneAtlas?: THREE.DataTexture;
   boneAtlasArr?: Float32Array;
@@ -133,28 +166,6 @@ export interface MaterialDataUnit {
     isReversed: boolean;
     transitions: Record<string, string>;
   }>;
-  instanceStates?: Record<number, {
-    animName: string;
-    mode: AnimationMode;
-    speed: number;
-    currentTime: number;
-    currentFrame: number;
-    nextFrame: number;
-    mixFactor: number;
-    localFrame?: number;
-    currentDistanceState?: string | null;
-    currentState?: string;
-    lastDistanceState?: string | null;
-    transitionTriggered?: boolean;
-    transitionActive?: boolean;
-  }>;
-  stateTypes?: {
-    distance: Record<string, {
-      distName: string;
-      min: number;
-      max: number;
-      states: Record<string, { anim: string; mode: AnimationMode; speed: string | number }>;
-      logic?: ((e: DistanceStateEvent) => void) | null;
-    }>;
-  };
+  instanceStatesList: InstanceAnimState[];
+  distanceRules: DistanceRule[];
 }

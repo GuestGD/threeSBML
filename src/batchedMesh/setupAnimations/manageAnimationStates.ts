@@ -5,6 +5,7 @@ import lookAtCamera from "../behavior/lookAtCamera";
 import moveToCamera from "../behavior/moveToCamera";
 
 const dummyPosition = new THREE.Vector3();
+const _scratchOffsetPos = new THREE.Vector3();
 
 export function manageAnimationStates(
   scene: THREE.Scene,
@@ -153,7 +154,7 @@ export function manageAnimationStates(
       lookAtCamera(batchedMesh!, e.unitName, e.instanceId, camera, Math.PI);
 
       if (e.animName.includes("Run")) {
-        const targetPosition = camera.position.clone().add(mutantOffset);
+        const targetPosition = _scratchOffsetPos.copy(camera.position).add(mutantOffset);
         moveToCamera(
           batchedMesh,
           e.unitName,
@@ -183,7 +184,7 @@ export function manageAnimationStates(
     },
     (e: DistanceStateEvent) => {
       if (e.animName.includes("Run")) {
-        const targetPosition = camera.position.clone().add(mutantOffset);
+        const targetPosition = _scratchOffsetPos.copy(camera.position).add(mutantOffset);
 
         moveToCamera(
           batchedMesh,
@@ -258,7 +259,7 @@ export function manageAnimationStates(
       lookAtCamera(batchedMesh!, e.unitName, e.instanceId, camera, Math.PI);
 
       if (e.animName.includes("Run")) {
-        const targetPosition = camera.position.clone().add(zombieOffset);
+        const targetPosition = _scratchOffsetPos.copy(camera.position).add(zombieOffset);
 
         moveToCamera(
           batchedMesh,
@@ -289,7 +290,7 @@ export function manageAnimationStates(
     },
     (e: DistanceStateEvent) => {
       if (e.animName.includes("Run")) {
-        const targetPosition = camera.position.clone().add(zombieOffset);
+        const targetPosition = _scratchOffsetPos.copy(camera.position).add(zombieOffset);
 
         moveToCamera(
           batchedMesh,
