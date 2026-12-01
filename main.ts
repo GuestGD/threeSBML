@@ -1,9 +1,13 @@
 import "./src/styles/demo.css";
-import { DEMO_CONFIG, ENEMY_DEFS } from "./src/config/demoConfig";
+import { DemoApp } from "./src/DemoApp";
 
-const appEl = document.getElementById("app");
-if (appEl) {
-  appEl.dataset.ready = "true";
-  appEl.dataset.enemyTypes = String(ENEMY_DEFS.length);
-  appEl.dataset.defaultCount = String(DEMO_CONFIG.enemiesPerType.default);
+const root = document.getElementById("app");
+if (!root) {
+  throw new Error("Root element #app not found");
 }
+
+const app = new DemoApp(root);
+
+window.addEventListener("beforeunload", () => {
+  app.dispose();
+});
