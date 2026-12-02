@@ -1,12 +1,28 @@
 {
   "dependencies": {
-    "three": "^0.178.0"
+    "three": "^0.187.0"
   },
   "devDependencies": {
+    "@types/three": "^0.187.0",
+    "ptd-cli": "github:GuestGD/ptd-cli",
+    "typescript": "^7.0.2",
     "vite": "^7.0.6"
   },
   "scripts": {
     "build": "vite build",
-    "deploy": "npx vite build --base=/threeSBML/ && xcopy /E /I dist ..\\deploy\\ && cd ..\\deploy && git add . && git commit -m \"deploy 0.2.2\" && git push origin gh-pages"
+    "typecheck": "tsc --noEmit"
+  },
+  "ptd": {
+    "include": [
+      "src",
+      "main.ts",
+      "package.json",
+      "README.md",
+      "PLAN.md"
+    ],
+    "exclude": [
+      "dist"
+    ],
+    "output": "src.txt"
   }
 }

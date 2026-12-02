@@ -1,8 +1,0 @@
-ktx create --format R8G8B8_UNORM --assign-tf linear --encode basis-lz --generate-mipmap --mipmap-filter box rocky_terrain_02_diff_1k.jpg groundDiff.ktx2
-
-ktx create --format R8G8B8A8_UNORM --assign-tf linear --encode basis-lz --clevel 2 --qlevel 255 --generate-mipmap --mipmap-filter box rocky_terrain_02_nor_gl_1k.jpg  groundNorm.ktx2
-
-ktx create --format R8G8B8A8_UNORM  --assign-tf linear --encode uastc --uastc-quality 2 --generate-mipmap --mipmap-filter box rocky_terrain_02_nor_gl_1k.jpg groundNorm.ktx2
-
-
-git remote add origin https://github.com/GuestGD/FPS-app.git
