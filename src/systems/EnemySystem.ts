@@ -29,7 +29,9 @@ function rotateTowards(
 export class EnemySystem {
   private readonly count: number;
   private readonly state: Uint8Array;
+  private readonly prevState: Uint8Array;
   private readonly animProgress: Float32Array;
+  private readonly prevAnimProgress: Float32Array;
   private readonly prevFrame: Uint32Array;
   private readonly currFrame: Uint32Array;
   private readonly isTransitioning: Uint8Array;
@@ -43,12 +45,15 @@ export class EnemySystem {
     private readonly mesh: SkinnedBatchedMeshLod,
     private readonly baked: CombinedBakedAnimations,
     private readonly audio: AudioPoolManager,
+    private readonly terrainHeight: (x: number, z: number) => number,
   ) {
     const count = mesh.totalEnemies;
     this.count = count;
 
     this.state = new Uint8Array(count);
+    this.prevState = new Uint8Array(count);
     this.animProgress = new Float32Array(count);
+    this.prevAnimProgress = new Float32Array(count);
     this.prevFrame = new Uint32Array(count);
     this.currFrame = new Uint32Array(count);
     this.isTransitioning = new Uint8Array(count);
@@ -71,8 +76,10 @@ export class EnemySystem {
     // Desynchronize initial dance phase deterministically across instances
     for (let i = 0; i < count; i++) {
       this.state[i] = STATE_DANCE;
+      this.prevState[i] = STATE_DANCE;
       const phase = (i * 0.61803398875) % 1;
       this.animProgress[i] = phase;
+      this.prevAnimProgress[i] = phase;
 
       const rig = this.baked.rigs[this.mesh.enemyType[i]];
       const clip = rig.clips.dance;
@@ -82,6 +89,11 @@ export class EnemySystem {
       this.prevFrame[i] = frame;
       this.currFrame[i] = frame;
       this.mesh.writeInstanceAnim(i, frame, frame, 1.0);
+      this.mesh.posY[i] = this.terrainHeight(
+        this.mesh.posX[i],
+        this.mesh.posZ[i],
+      );
+      this.mesh.markTransformDirty(i);
     }
   }
 
@@ -143,8 +155,15 @@ export class EnemySystem {
 
           if (distSq > stopRangeSq) {
             const invDist = 1 / Math.sqrt(distSq);
-            posX[i] += dx * invDist * aiCfg.chaseSpeed * safeDt;
-            posZ[i] += dz * invDist * aiCfg.chaseSpeed * safeDt;
+            const nextX =
+              posX[i] + dx * invDist * aiCfg.chaseSpeed * safeDt;
+            const nextZ =
+              posZ[i] + dz * invDist * aiCfg.chaseSpeed * safeDt;
+            posX[i] = nextX;
+            posZ[i] = nextZ;
+            // Follow the precomputed ground LUT so crowds can walk over the
+            // hill surface without per-instance height math.
+            this.mesh.posY[i] = this.terrainHeight(nextX, nextZ);
             this.mesh.markTransformDirty(i);
           }
         }
@@ -180,6 +199,11 @@ export class EnemySystem {
       }
 
       if (nextState !== curState || restartAttack) {
+        // Remember the outgoing clip and the exact frame it was interrupted
+        // at, so the crossfade starts from the current pose instead of
+        // waiting for that clip to finish.
+        this.prevState[i] = curState;
+        this.prevAnimProgress[i] = this.animProgress[i];
         this.prevFrame[i] = this.currFrame[i];
         this.state[i] = nextState;
         this.animProgress[i] = 0;
@@ -210,6 +234,26 @@ export class EnemySystem {
 
       let weight = 1.0;
       if (this.isTransitioning[i] === 1) {
+        // Keep the outgoing clip playing during the crossfade. On the first
+        // tick it starts from the exact interrupted frame; afterwards it
+        // advances normally while blending into the new clip.
+        if (this.transitionProgress[i] > 0) {
+          const prevClip = rig.clips[STATE_NAMES[this.prevState[i]]];
+          if (prevClip.duration > 0) {
+            this.prevAnimProgress[i] += safeDt / prevClip.duration;
+          }
+          if (prevClip.loop) {
+            this.prevAnimProgress[i] %= 1;
+          } else if (this.prevAnimProgress[i] > 1) {
+            this.prevAnimProgress[i] = 1;
+          }
+          this.prevFrame[i] =
+            prevClip.frameOffset +
+            Math.floor(
+              this.prevAnimProgress[i] * Math.max(0, prevClip.frameCount - 1),
+            );
+        }
+
         this.transitionProgress[i] += safeDt / crossfadeDur;
         if (this.transitionProgress[i] >= 1) {
           this.transitionProgress[i] = 1;

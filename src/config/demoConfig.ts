@@ -115,11 +115,21 @@ export const DEMO_CONFIG = {
     /** Distance between neighboring enemies in meters */
     spacing: 3.2,
     /** Extra walkable ground margin around the enemy square */
-    groundMargin: 45,
+    groundMargin: 58,
+    /** Resolution (meters per sample) of the ground height LUT */
+    groundHeightResolution: 0.5,
     /** UV repeat per meter for groundDiff / groundNorm */
     groundTextureRepeatPerMeter: 0.25,
     /** Normal map scale for ground material */
     groundNormalScale: 1.2,
+  },
+  hill: {
+    /** Height of the vantage hill behind the player spawn, in meters */
+    height: 10,
+    /** Base radius of the hill, in meters */
+    radius: 18,
+    /** Distance from the player spawn to the hill center, in meters */
+    distanceBehindSpawn: 24,
   },
   player: {
     eyeHeight: 1.65,

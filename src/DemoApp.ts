@@ -11,6 +11,7 @@ import { PlayerController } from "./systems/PlayerController";
 import { AudioPoolManager } from "./audio/AudioPoolManager";
 import { EnemySystem } from "./systems/EnemySystem";
 import { DemoUi } from "./ui/DemoUi";
+import { createHillShape } from "./world/Terrain";
 
 interface ActiveSession {
   sceneHandle: DemoSceneHandle;
@@ -117,22 +118,25 @@ export class DemoApp {
         DEMO_CONFIG.grid.spacing,
       );
 
+      const playerSpawnZ =
+        batchedMesh.gridInfo.gridDepth * 0.5 +
+        DEMO_CONFIG.player.spawnPaddingFromGrid;
+      const hill = createHillShape(playerSpawnZ);
+
       const sceneHandle = createDemoScene(
         this.renderer,
         assets,
         batchedMesh.gridInfo,
+        hill,
       );
       sceneHandle.scene.add(batchedMesh);
-
-      const playerSpawnZ =
-        batchedMesh.gridInfo.gridDepth * 0.5 +
-        DEMO_CONFIG.player.spawnPaddingFromGrid;
 
       const playerController = new PlayerController(
         sceneHandle.camera,
         this.canvas,
         sceneHandle.groundSize,
         playerSpawnZ,
+        sceneHandle.terrainHeight,
       );
 
       const audioPool = new AudioPoolManager(
@@ -140,7 +144,12 @@ export class DemoApp {
         assets.attackSounds,
       );
 
-      const enemySystem = new EnemySystem(batchedMesh, baked, audioPool);
+      const enemySystem = new EnemySystem(
+        batchedMesh,
+        baked,
+        audioPool,
+        sceneHandle.terrainHeight,
+      );
 
       // Warm up shaders before entering the render loop
       batchedMesh.updateLodAndSync(sceneHandle.camera.position);

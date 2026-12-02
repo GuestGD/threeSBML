@@ -30,11 +30,16 @@ export class PlayerController {
     private readonly canvas: HTMLCanvasElement,
     groundSize: number,
     spawnZ: number,
+    private readonly terrainHeight: (x: number, z: number) => number,
   ) {
     this.halfBound = Math.max(4, groundSize * 0.5 - 2);
 
     this.camera.rotation.order = "YXZ";
-    this.camera.position.set(0, DEMO_CONFIG.player.eyeHeight, spawnZ);
+    this.camera.position.set(
+      0,
+      terrainHeight(0, spawnZ) + DEMO_CONFIG.player.eyeHeight,
+      spawnZ,
+    );
     this.applyRotation();
 
     this.onKeyDownBound = this.handleKeyDown.bind(this);
@@ -102,7 +107,9 @@ export class PlayerController {
       -this.halfBound,
       this.halfBound,
     );
-    this.camera.position.y = DEMO_CONFIG.player.eyeHeight;
+    this.camera.position.y =
+      this.terrainHeight(this.camera.position.x, this.camera.position.z) +
+      DEMO_CONFIG.player.eyeHeight;
   }
 
   private applyRotation(): void {

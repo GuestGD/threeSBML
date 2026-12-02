@@ -2,11 +2,18 @@ import * as THREE from "three";
 import { DEMO_CONFIG } from "../config/demoConfig";
 import type { LoadedAssets } from "../loaders/AssetLoader";
 import type { GridLayoutInfo } from "../meshes/SkinnedBatchedMeshLod";
+import {
+  createHillGeometry,
+  GroundHeightfield,
+  type HillShape,
+} from "./Terrain";
 
 export interface DemoSceneHandle {
   scene: THREE.Scene;
   camera: THREE.PerspectiveCamera;
   groundSize: number;
+  /** Cheap height lookup for the ground, including the hill */
+  terrainHeight: (x: number, z: number) => number;
   resize: (width: number, height: number) => void;
   dispose: () => void;
 }
@@ -15,6 +22,7 @@ export function createDemoScene(
   renderer: THREE.WebGLRenderer,
   assets: LoadedAssets,
   gridInfo: GridLayoutInfo,
+  hill: HillShape,
 ): DemoSceneHandle {
   const scene = new THREE.Scene();
   scene.background = assets.skyboxHdr;
@@ -68,6 +76,26 @@ export function createDemoScene(
   groundMesh.position.set(0, 0, 0);
   scene.add(groundMesh);
 
+  // Climbable vantage hill behind the player spawn. It shares the ground
+  // textures; polygon offset avoids z-fighting where both surfaces meet.
+  const heightfield = new GroundHeightfield(
+    hill,
+    groundSize,
+    DEMO_CONFIG.grid.groundHeightResolution,
+  );
+  const hillGeo = createHillGeometry(
+    hill,
+    groundSize,
+    (x, z) => heightfield.heightAt(x, z),
+  );
+  const hillMat = groundMat.clone();
+  hillMat.polygonOffset = true;
+  hillMat.polygonOffsetFactor = -2;
+  hillMat.polygonOffsetUnits = -2;
+  const hillMesh = new THREE.Mesh(hillGeo, hillMat);
+  hillMesh.name = "demoHill";
+  scene.add(hillMesh);
+
   const resize = (w: number, h: number): void => {
     const safeH = Math.max(1, h);
     camera.aspect = w / safeH;
@@ -83,6 +111,8 @@ export function createDemoScene(
     disposed = true;
     groundGeo.dispose();
     groundMat.dispose();
+    hillGeo.dispose();
+    hillMat.dispose();
     hemiLight.dispose();
     dirLight.dispose();
     scene.environment = null;
@@ -94,6 +124,7 @@ export function createDemoScene(
     scene,
     camera,
     groundSize,
+    terrainHeight: (x, z) => heightfield.heightAt(x, z),
     resize,
     dispose,
   };
