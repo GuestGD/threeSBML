@@ -8,9 +8,8 @@ export interface HudStats {
   cols: number;
   rows: number;
   groundSize: number;
-  lod0: number;
-  lod1: number;
-  lod2: number;
+  /** Visible instance count per LOD level, index 0 = highest detail */
+  lodCounts: readonly number[];
 }
 
 export class DemoUi {
@@ -171,10 +170,13 @@ export class DemoUi {
   }
 
   public updateHud(stats: HudStats): void {
+    const lodBreakdown = stats.lodCounts
+      .map((count, level) => `<b>LOD${level}:</b> ${count}`)
+      .join(" | ");
     this.hudOverlay.innerHTML =
       `<div><b>FPS:</b> ${stats.fps.toFixed(1)} | <b>Calls:</b> ${stats.calls} | <b>Tris:</b> ${stats.triangles.toLocaleString()}</div>` +
       `<div><b>Enemies:</b> ${stats.totalEnemies} (${stats.cols}×${stats.rows}) | <b>Ground:</b> ${stats.groundSize.toFixed(0)}×${stats.groundSize.toFixed(0)}m</div>` +
-      `<div><b>LOD0:</b> ${stats.lod0} | <b>LOD1:</b> ${stats.lod1} | <b>LOD2:</b> ${stats.lod2}</div>`;
+      `<div>${lodBreakdown}</div>`;
   }
 
   public dispose(): void {

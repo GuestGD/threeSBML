@@ -213,9 +213,7 @@ export class DemoApp {
           cols: batchedMesh.gridInfo.cols,
           rows: batchedMesh.gridInfo.rows,
           groundSize: sceneHandle.groundSize,
-          lod0: batchedMesh.lodCounts[0],
-          lod1: batchedMesh.lodCounts[1],
-          lod2: batchedMesh.lodCounts[2],
+          lodCounts: Array.from(batchedMesh.lodCounts),
         });
       }
     };

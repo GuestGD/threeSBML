@@ -30,11 +30,10 @@ export class SkinnedBatchedMeshLod extends THREE.BatchedMesh {
   public readonly matrixDirty: Uint8Array;
 
   /** Visible/assigned LOD breakdown updated every frame by updateLodAndSync */
-  public readonly lodCounts = new Uint32Array(3);
+  public readonly lodCounts: Uint32Array;
 
   private readonly lodGeomIds: number[][];
-  private readonly lodDistSq0: Float32Array;
-  private readonly lodDistSq1: Float32Array;
+  private readonly lodDistSqByType: Float32Array[];
 
   private readonly instanceDataArray: Float32Array;
   private readonly instanceDataTexture: THREE.DataTexture;
@@ -120,15 +119,21 @@ export class SkinnedBatchedMeshLod extends THREE.BatchedMesh {
     this.currentLod = new Uint8Array(totalEnemies);
     this.matrixDirty = new Uint8Array(totalEnemies);
 
-    this.lodDistSq0 = new Float32Array(typeCount);
-    this.lodDistSq1 = new Float32Array(typeCount);
+    this.lodDistSqByType = [];
     this.lodGeomIds = [];
 
+    let maxLodCount = 1;
     for (let r = 0; r < typeCount; r++) {
       const rig = baked.rigs[r];
-      const [d0, d1] = rig.def.lodDistances;
-      this.lodDistSq0[r] = d0 * d0;
-      this.lodDistSq1[r] = d1 * d1;
+      if (rig.lodGeometries.length > maxLodCount) {
+        maxLodCount = rig.lodGeometries.length;
+      }
+
+      const distSq = new Float32Array(rig.lodDistances.length);
+      for (let l = 0; l < rig.lodDistances.length; l++) {
+        distSq[l] = rig.lodDistances[l] * rig.lodDistances[l];
+      }
+      this.lodDistSqByType.push(distSq);
 
       const ids: number[] = [];
       for (let l = 0; l < rig.lodGeometries.length; l++) {
@@ -136,6 +141,8 @@ export class SkinnedBatchedMeshLod extends THREE.BatchedMesh {
       }
       this.lodGeomIds.push(ids);
     }
+
+    this.lodCounts = new Uint32Array(maxLodCount);
 
     // Compute square-ish grid with rows of 3-enemy triplets (mutant, soldier, zombie)
     const groupsPerRow = Math.max(
@@ -222,9 +229,7 @@ export class SkinnedBatchedMeshLod extends THREE.BatchedMesh {
     const cy = cameraPos.y;
     const cz = cameraPos.z;
 
-    this.lodCounts[0] = 0;
-    this.lodCounts[1] = 0;
-    this.lodCounts[2] = 0;
+    this.lodCounts.fill(0);
 
     for (let i = 0; i < this.totalEnemies; i++) {
       const dx = this.posX[i] - cx;
@@ -233,10 +238,17 @@ export class SkinnedBatchedMeshLod extends THREE.BatchedMesh {
       const distSq = dx * dx + dy * dy + dz * dz;
 
       const typeIdx = this.enemyType[i];
-      const d0Sq = this.lodDistSq0[typeIdx];
-      const d1Sq = this.lodDistSq1[typeIdx];
+      const thresholds = this.lodDistSqByType[typeIdx];
 
-      const targetLod = distSq <= d0Sq ? 0 : distSq <= d1Sq ? 1 : 2;
+      // Find the first distance threshold the instance is inside of. When it
+      // is beyond every threshold, it uses the last (lowest detail) LOD.
+      let targetLod = thresholds.length;
+      for (let l = 0; l < thresholds.length; l++) {
+        if (distSq <= thresholds[l]) {
+          targetLod = l;
+          break;
+        }
+      }
       this.lodCounts[targetLod]++;
 
       if (targetLod !== this.currentLod[i]) {

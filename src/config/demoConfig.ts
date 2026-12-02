@@ -10,8 +10,14 @@ export interface EnemyDef {
   readonly texLayer: number;
   readonly attackSoundPath: string;
   readonly targetHeight: number;
-  /** Distance thresholds (meters) switching LOD0 -> LOD1 -> LOD2 */
-  readonly lodDistances: readonly [number, number];
+  /** Attack range in meters. Melee enemies use short ranges, ranged use long. */
+  readonly attackRange: number;
+  /**
+   * Distance thresholds in meters for switching to the next LOD.
+   * The baker derives the LOD count from the GLB meshes: configured entries
+   * are used first, missing entries are extrapolated, extras are ignored.
+   */
+  readonly lodDistances: readonly number[];
   /** Clip name substrings matched case-insensitively against GLB clips */
   readonly clipAliases: Readonly<Record<EnemyAnimState, readonly string[]>>;
   readonly clipSpeeds: Readonly<Record<EnemyAnimState, number>>;
@@ -37,7 +43,8 @@ export const ENEMY_DEFS: readonly EnemyDef[] = [
     texLayer: 0,
     attackSoundPath: "assets/sounds/mutantAttack.mp3",
     targetHeight: 1.95,
-    lodDistances: [16, 48],
+    attackRange: 2.0,
+    lodDistances: [12, 24, 40, 62],
     clipAliases: {
       dance: ["dance", "idle"],
       chase: ["run", "walk"],
@@ -56,7 +63,8 @@ export const ENEMY_DEFS: readonly EnemyDef[] = [
     texLayer: 1,
     attackSoundPath: "assets/sounds/soldierAttack.mp3",
     targetHeight: 1.85,
-    lodDistances: [16, 48],
+    attackRange: 12.0,
+    lodDistances: [14, 28, 46, 70],
     clipAliases: {
       dance: ["dance", "idle"],
       chase: ["run", "walk"],
@@ -75,7 +83,8 @@ export const ENEMY_DEFS: readonly EnemyDef[] = [
     texLayer: 2,
     attackSoundPath: "assets/sounds/zombieAttack.mp3",
     targetHeight: 1.85,
-    lodDistances: [16, 48],
+    attackRange: 2.7,
+    lodDistances: [11, 22, 38, 58],
     clipAliases: {
       dance: ["dance", "idle"],
       chase: ["run", "walk"],
@@ -121,7 +130,6 @@ export const DEMO_CONFIG = {
   ai: {
     aggroRadius: 14.0,
     deaggroRadius: 22.0,
-    attackRange: 2.1,
     chaseSpeed: 3.8,
     turnSpeed: 8.5,
     attackCooldown: 1.1,

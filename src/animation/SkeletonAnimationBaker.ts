@@ -19,12 +19,10 @@ export interface BakedEnemyRig {
   def: EnemyDef;
   worldScale: number;
   footOffset: number;
-  /** Always 3 geometries: LOD0 (<=4 bones), LOD1 (<=2 bones), LOD2 (1 bone) */
-  lodGeometries: [
-    THREE.BufferGeometry,
-    THREE.BufferGeometry,
-    THREE.BufferGeometry,
-  ];
+  /** LOD0 = highest vertex count. Count is derived from the GLB meshes. */
+  lodGeometries: THREE.BufferGeometry[];
+  /** Squared-distance thresholds, length = lodGeometries.length - 1 */
+  lodDistances: number[];
   clips: Record<EnemyAnimState, BakedClipInfo>;
 }
 
@@ -89,6 +87,50 @@ function restoreBoneRestPose(
     bone.quaternion.copy(rest.quaternion);
     bone.scale.copy(rest.scale);
   }
+}
+
+type BoneInfluenceCount = 1 | 2 | 4;
+
+/**
+ * Keeps the first LODs fully smooth and progressively reduces the number of
+ * bone influences for more distant ones. Works for any LOD count.
+ */
+function getLodInfluenceCount(lodIndex: number): BoneInfluenceCount {
+  if (lodIndex === 0) return 4;
+  if (lodIndex === 1) return 2;
+  return 1;
+}
+
+/**
+ * Produces exactly `lodCount - 1` strictly increasing distance thresholds.
+ * Configured values are used first; missing ones are extrapolated.
+ */
+function resolveLodDistances(
+  configured: readonly number[],
+  lodCount: number,
+): number[] {
+  const needed = Math.max(0, lodCount - 1);
+  const distances: number[] = [];
+
+  for (let i = 0; i < needed; i++) {
+    if (i < configured.length) {
+      distances.push(configured[i]);
+      continue;
+    }
+
+    const prev = distances[i - 1] ?? configured[configured.length - 1] ?? 16;
+    const prevPrev = distances[i - 2] ?? prev * 0.5;
+    const step = Math.max(prev - prevPrev, prev * 0.5, 1);
+    distances.push(prev + step);
+  }
+
+  for (let i = 1; i < distances.length; i++) {
+    if (distances[i] <= distances[i - 1]) {
+      distances[i] = distances[i - 1] + 1;
+    }
+  }
+
+  return distances;
 }
 
 const JOINT_SCALE_EPSILON = 1e-3;
@@ -332,11 +374,8 @@ export function bakeCombinedEnemyAnimations(
     worldScale: number;
     footOffset: number;
     bonesAmount: number;
-    lodGeometries: [
-      THREE.BufferGeometry,
-      THREE.BufferGeometry,
-      THREE.BufferGeometry,
-    ];
+    lodGeometries: THREE.BufferGeometry[];
+    lodDistances: number[];
     clips: TempClipEntry[];
   }
 
@@ -374,14 +413,32 @@ export function bakeCombinedEnemyAnimations(
       );
     }
 
-    // Sort descending by vertex count: LOD0 = highest detail, LOD2 = lowest
+    // Sort descending by vertex count: LOD0 = highest detail.
     skinnedMeshes.sort(
       (a, b) =>
         (b.geometry.getAttribute("position")?.count ?? 0) -
         (a.geometry.getAttribute("position")?.count ?? 0),
     );
 
-    const primaryMesh = skinnedMeshes[0];
+    // Each skinned mesh in the GLB is a separate LOD. Drop empty meshes and
+    // meshes with a duplicated vertex count so the LOD count is derived from
+    // the actual asset instead of being hard-coded to 3.
+    const lodSources: THREE.SkinnedMesh[] = [];
+    const usedVertexCounts = new Set<number>();
+    for (let m = 0; m < skinnedMeshes.length; m++) {
+      const vertexCount =
+        skinnedMeshes[m].geometry.getAttribute("position")?.count ?? 0;
+      if (vertexCount <= 0 || usedVertexCounts.has(vertexCount)) continue;
+      usedVertexCounts.add(vertexCount);
+      lodSources.push(skinnedMeshes[m]);
+    }
+    if (lodSources.length === 0) {
+      throw new Error(
+        `[SkeletonAnimationBaker] No non-empty SkinnedMesh found in "${def.glbPath}"`,
+      );
+    }
+
+    const primaryMesh = lodSources[0];
     const skeleton = primaryMesh.skeleton;
     // Capture the authored node-local rest transforms before any clip is
     // applied. skeleton.pose() must not be used here: for glTF rigs whose
@@ -396,16 +453,21 @@ export function bakeCombinedEnemyAnimations(
     const bonesAmount = skeleton.bones.length;
     if (bonesAmount > maxBones) maxBones = bonesAmount;
 
-    const lod0Source = skinnedMeshes[0];
-    const lod1Source = skinnedMeshes[1] ?? skinnedMeshes[skinnedMeshes.length - 1];
-    const lod2Source = skinnedMeshes[2] ?? skinnedMeshes[skinnedMeshes.length - 1];
+    const lodGeometries: THREE.BufferGeometry[] = [];
+    for (let l = 0; l < lodSources.length; l++) {
+      lodGeometries.push(
+        prepareLodGeometry(lodSources[l], getLodInfluenceCount(l)),
+      );
+    }
+    const lodDistances = resolveLodDistances(
+      def.lodDistances,
+      lodGeometries.length,
+    );
 
-    const lod0Geo = prepareLodGeometry(lod0Source, 4);
-    const lod1Geo = prepareLodGeometry(lod1Source, 2);
-    const lod2Geo = prepareLodGeometry(lod2Source, 1);
-
-    // Undo expansion padding temporarily? Better: measure raw vertex min/max Y directly
-    const pos0 = lod0Geo.getAttribute("position") as THREE.BufferAttribute;
+    // Measure the raw height of the highest-detail LOD for uniform scaling
+    const pos0 = lodGeometries[0].getAttribute(
+      "position",
+    ) as THREE.BufferAttribute;
     let minY = Infinity;
     let maxY = -Infinity;
     for (let v = 0; v < pos0.count; v++) {
@@ -461,7 +523,8 @@ export function bakeCombinedEnemyAnimations(
       worldScale,
       footOffset,
       bonesAmount,
-      lodGeometries: [lod0Geo, lod1Geo, lod2Geo],
+      lodGeometries,
+      lodDistances,
       clips: rigClips,
     });
   }
@@ -507,6 +570,7 @@ export function bakeCombinedEnemyAnimations(
       worldScale: tr.worldScale,
       footOffset: tr.footOffset,
       lodGeometries: tr.lodGeometries,
+      lodDistances: tr.lodDistances,
       clips: clipRecord,
     };
     rigs.push(bakedRig);
