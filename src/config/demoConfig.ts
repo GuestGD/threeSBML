@@ -160,7 +160,6 @@ export const DEMO_CONFIG = {
     deaggroRadius: 22.0,
     chaseSpeed: 3.8,
     turnSpeed: 8.5,
-    attackCooldown: 1.1,
     /** Normalized progress (0..1) of the attack clip when the sound plays */
     attackSoundProgress: 0.35,
   },

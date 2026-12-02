@@ -2,6 +2,7 @@
   --bg-base: #111112;
   --bg-surface: #18181a;
   --bg-hud: rgba(17, 17, 18, 0.84);
+  --bg-gate: rgba(17, 17, 18, 0.96);
   --border: #2c2c30;
   --border-strong: #4a4a50;
 
@@ -9,7 +10,10 @@
   --text-muted: #8b8b8e;
 
   --accent: #a6bc7a;
-  --accent-dim: #7c8f58;
+  --accent-soft: rgba(166, 188, 122, 0.16);
+  --accent-mid: rgba(166, 188, 122, 0.34);
+  --accent-border: rgba(166, 188, 122, 0.72);
+
   --btn-bg: #eae8e1;
   --btn-bg-hover: #ffffff;
   --btn-text: #111112;
@@ -40,6 +44,148 @@ body,
   width: 100%;
   height: 100%;
   outline: none;
+  touch-action: none;
+}
+
+/* Fullscreen playback: keep the letterbox background in theme. */
+:fullscreen {
+  background: var(--bg-base);
+  overscroll-behavior: none;
+}
+
+/* --- Mobile gate: rotate to landscape / enter fullscreen --- */
+.mobile-gate {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: max(16px, env(safe-area-inset-top))
+    max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom))
+    max(16px, env(safe-area-inset-left));
+  background: var(--bg-gate);
+  cursor: pointer;
+  touch-action: none;
+}
+
+.mobile-gate-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  max-width: min(420px, 88vw);
+}
+
+.mobile-gate-icon {
+  width: 64px;
+  height: 64px;
+  color: var(--accent);
+  margin-bottom: 6px;
+  transform-origin: 50% 50%;
+}
+
+.mobile-gate-icon svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.mobile-gate-icon.is-rotating {
+  animation: gate-rotate 2.6s ease-in-out infinite;
+}
+
+@keyframes gate-rotate {
+  0%,
+  22% {
+    transform: rotate(0deg);
+  }
+  58%,
+  100% {
+    transform: rotate(-90deg);
+  }
+}
+
+.mobile-gate-title {
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--text-primary);
+}
+
+.mobile-gate-text {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+.mobile-gate-hint {
+  margin-top: 10px;
+  padding: 9px 16px;
+  border: 1px solid var(--border-strong);
+  border-radius: 3px;
+  background: var(--bg-surface);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+/* --- Touch controls --- */
+.joystick-zone {
+  position: fixed;
+  left: 0;
+  bottom: 0;
+  width: 50%;
+  height: 62%;
+  z-index: 12;
+  touch-action: none;
+  overscroll-behavior: none;
+}
+
+.joystick-base {
+  position: absolute;
+  left: 0;
+  top: 0;
+  border-radius: 50%;
+  border: 2px solid var(--accent-mid);
+  background: radial-gradient(
+    circle,
+    var(--accent-soft) 0%,
+    rgba(17, 17, 18, 0.35) 72%
+  );
+  opacity: 0;
+  transition: opacity 0.12s ease;
+  pointer-events: none;
+  will-change: transform;
+}
+
+.joystick-zone.is-active .joystick-base {
+  opacity: 1;
+}
+
+.joystick-knob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  border-radius: 50%;
+  background: var(--accent-mid);
+  border: 2px solid var(--accent-border);
+  box-shadow: 0 0 18px rgba(0, 0, 0, 0.45);
+  will-change: transform;
+}
+
+.look-zone {
+  position: fixed;
+  right: 0;
+  top: 0;
+  width: 50%;
+  height: 100%;
+  z-index: 9;
+  touch-action: none;
+  overscroll-behavior: none;
 }
 
 .startup-overlay {
@@ -199,4 +345,42 @@ body,
 
 .hidden {
   display: none !important;
+}
+
+/* Compact HUD on phones so it does not fight the touch controls. */
+@media (max-width: 900px) {
+  .hud-overlay {
+    top: max(8px, env(safe-area-inset-top));
+    left: max(8px, env(safe-area-inset-left));
+    padding: 6px 9px;
+    font-size: 10px;
+    max-width: 56vw;
+  }
+
+  .hud-actions {
+    top: max(8px, env(safe-area-inset-top));
+    right: max(8px, env(safe-area-inset-right));
+  }
+
+  .hud-btn {
+    padding: 10px 14px;
+    font-size: 11px;
+  }
+
+  .hud-hint {
+    bottom: calc(16px + env(safe-area-inset-bottom));
+    font-size: 10px;
+    max-width: 92vw;
+    text-align: center;
+    white-space: nowrap;
+  }
+
+  .startup-card {
+    padding: 20px;
+    gap: 14px;
+  }
+
+  .startup-title {
+    font-size: 17px;
+  }
 }

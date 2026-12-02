@@ -33,10 +33,8 @@ export class EnemySystem {
   private readonly startTime: Float32Array;
   private readonly isTransitioning: Uint8Array;
   private readonly transitionProgress: Float32Array;
-  private readonly attackCooldown: Float32Array;
   private readonly attackSoundPlayed: Uint8Array;
   private readonly attackRangeSq: Float32Array;
-  private readonly stopRangeSq: Float32Array;
 
   constructor(
     private readonly mesh: SkinnedBatchedMeshLod,
@@ -54,19 +52,15 @@ export class EnemySystem {
     this.startTime = new Float32Array(count);
     this.isTransitioning = new Uint8Array(count);
     this.transitionProgress = new Float32Array(count);
-    this.attackCooldown = new Float32Array(count);
     this.attackSoundPlayed = new Uint8Array(count);
 
     // Per-type attack engagement distances. Ranged enemies (soldier) keep
     // their distance, melee enemies close in.
     const typeCount = this.baked.rigs.length;
     this.attackRangeSq = new Float32Array(typeCount);
-    this.stopRangeSq = new Float32Array(typeCount);
     for (let t = 0; t < typeCount; t++) {
       const range = Math.max(0.1, this.baked.rigs[t].def.attackRange);
       this.attackRangeSq[t] = range * range;
-      const stop = range * 0.9;
-      this.stopRangeSq[t] = stop * stop;
     }
 
     // Desynchronize the initial dance phase deterministically. The negative
@@ -121,10 +115,6 @@ export class EnemySystem {
     this.mesh.poseBlender.beginFrame();
 
     for (let i = 0; i < this.count; i++) {
-      if (this.attackCooldown[i] > 0) {
-        this.attackCooldown[i] = Math.max(0, this.attackCooldown[i] - safeDt);
-      }
-
       const dx = px - posX[i];
       const dz = pz - posZ[i];
       const distSq = dx * dx + dz * dz;
@@ -132,7 +122,6 @@ export class EnemySystem {
       const curState = this.state[i];
       const typeIdx = enemyType[i];
       const attackRangeSq = this.attackRangeSq[typeIdx];
-      const stopRangeSq = this.stopRangeSq[typeIdx];
       let nextState = curState;
       let restartAttack = false;
 
@@ -143,7 +132,11 @@ export class EnemySystem {
       } else if (curState === STATE_CHASE) {
         if (distSq > deaggroSq) {
           nextState = STATE_DANCE;
-        } else if (distSq <= attackRangeSq && this.attackCooldown[i] <= 0) {
+        } else if (distSq <= attackRangeSq) {
+          // In range means attacking immediately. There is deliberately no
+          // cooldown gate here: a cooldown made an enemy that was still
+          // reaching its target stand still and loop the run clip until the
+          // timer expired. Attack cadence is driven by the clip length only.
           nextState = STATE_ATTACK;
         } else {
           // Rotate and run toward player until inside this type's own attack
@@ -155,17 +148,17 @@ export class EnemySystem {
             this.mesh.markTransformDirty(i);
           }
 
-          if (distSq > stopRangeSq) {
-            const invDist = 1 / Math.sqrt(distSq);
-            const nextX = posX[i] + dx * invDist * aiCfg.chaseSpeed * safeDt;
-            const nextZ = posZ[i] + dz * invDist * aiCfg.chaseSpeed * safeDt;
-            posX[i] = nextX;
-            posZ[i] = nextZ;
-            // Follow the precomputed ground LUT so crowds can walk over the
-            // hill surface without per-instance height math.
-            this.mesh.posY[i] = this.terrainHeight(nextX, nextZ);
-            this.mesh.markTransformDirty(i);
-          }
+          // Only reached while outside the attack range, so the enemy always
+          // closes in until it can attack and never idles in the run clip.
+          const invDist = 1 / Math.sqrt(distSq);
+          const nextX = posX[i] + dx * invDist * aiCfg.chaseSpeed * safeDt;
+          const nextZ = posZ[i] + dz * invDist * aiCfg.chaseSpeed * safeDt;
+          posX[i] = nextX;
+          posZ[i] = nextZ;
+          // Follow the precomputed ground LUT so crowds can walk over the
+          // hill surface without per-instance height math.
+          this.mesh.posY[i] = this.terrainHeight(nextX, nextZ);
+          this.mesh.markTransformDirty(i);
         }
       } else {
         // STATE_ATTACK: face player and play sound once at hit frame
@@ -185,7 +178,6 @@ export class EnemySystem {
         }
 
         if (this.animProgress[i] >= 0.999) {
-          this.attackCooldown[i] = aiCfg.attackCooldown;
           if (distSq > deaggroSq) {
             nextState = STATE_DANCE;
           } else if (distSq <= attackRangeSq) {
