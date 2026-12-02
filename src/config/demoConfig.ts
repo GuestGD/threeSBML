@@ -37,30 +37,10 @@ export const SHARED_ASSETS = {
 
 export const ENEMY_DEFS: readonly EnemyDef[] = [
   {
-    id: "mutant",
-    label: "Mutant",
-    glbPath: "assets/enemies/mutant.glb",
-    texLayer: 0,
-    attackSoundPath: "assets/sounds/mutantAttack.mp3",
-    targetHeight: 1.95,
-    attackRange: 2.0,
-    lodDistances: [12, 24, 40, 62],
-    clipAliases: {
-      dance: ["dance", "idle"],
-      chase: ["run", "walk"],
-      attack: ["attack", "hit", "punch", "slash"],
-    },
-    clipSpeeds: {
-      dance: 1.0,
-      chase: 1.15,
-      attack: 1.2,
-    },
-  },
-  {
     id: "soldier",
     label: "Soldier",
     glbPath: "assets/enemies/soldier.glb",
-    texLayer: 1,
+    texLayer: 0,
     attackSoundPath: "assets/sounds/soldierAttack.mp3",
     targetHeight: 1.85,
     attackRange: 12.0,
@@ -77,6 +57,27 @@ export const ENEMY_DEFS: readonly EnemyDef[] = [
     },
   },
   {
+    id: "mutant",
+    label: "Mutant",
+    glbPath: "assets/enemies/mutant.glb",
+    texLayer: 1,
+    attackSoundPath: "assets/sounds/mutantAttack.mp3",
+    targetHeight: 1.95,
+    attackRange: 2.0,
+    lodDistances: [12, 24, 40, 62],
+    clipAliases: {
+      dance: ["dance", "idle"],
+      chase: ["run", "walk"],
+      attack: ["attack", "hit", "punch", "slash"],
+    },
+    clipSpeeds: {
+      dance: 1.0,
+      chase: 1.15,
+      attack: 1.2,
+    },
+  },
+
+  {
     id: "zombie",
     label: "Zombie",
     glbPath: "assets/enemies/zombie.glb",
@@ -88,7 +89,7 @@ export const ENEMY_DEFS: readonly EnemyDef[] = [
     clipAliases: {
       dance: ["dance", "idle"],
       chase: ["run", "walk"],
-      attack: ["attack", "bite", "swipe"],
+      attack: ["attack", "bite", "swipe", "punch"],
     },
     clipSpeeds: {
       dance: 1.0,
