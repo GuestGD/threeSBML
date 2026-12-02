@@ -50,7 +50,7 @@ export class DemoUi {
     const subtitle = document.createElement("div");
     subtitle.className = "startup-subtitle";
     subtitle.textContent =
-      "Single THREE.BatchedMesh • 3 Enemy Types • Baked Quaternion Skinning • Texture2DArray • Auto LOD";
+      "Per-LOD THREE.BatchedMesh • 3 Enemy Types • Baked Quaternion Skinning • Texture2DArray • Auto LOD";
 
     const sliderBlock = document.createElement("div");
     sliderBlock.className = "slider-block";

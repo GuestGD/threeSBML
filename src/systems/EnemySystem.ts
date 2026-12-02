@@ -35,6 +35,10 @@ export class EnemySystem {
   private readonly transitionProgress: Float32Array;
   private readonly attackSoundPlayed: Uint8Array;
   private readonly attackRangeSq: Float32Array;
+  /** Zero-GC preallocated buffers for crossfade candidate sorting. */
+  private readonly blendCandidatesIdx: Int32Array;
+  private readonly blendCandidatesDistSq: Float32Array;
+  private readonly blendOrder: Int32Array;
 
   constructor(
     private readonly mesh: SkinnedBatchedMeshLod,
@@ -62,6 +66,10 @@ export class EnemySystem {
       const range = Math.max(0.1, this.baked.rigs[t].def.attackRange);
       this.attackRangeSq[t] = range * range;
     }
+
+    this.blendCandidatesIdx = new Int32Array(count);
+    this.blendCandidatesDistSq = new Float32Array(count);
+    this.blendOrder = new Int32Array(count);
 
     // Desynchronize the initial dance phase deterministically. The negative
     // start time makes the GPU-computed progress equal this phase at t = 0.
@@ -93,7 +101,7 @@ export class EnemySystem {
   }
 
   public update(dt: number, playerPos: THREE.Vector3): void {
-    const safeDt = Math.min(dt, 0.05);
+    const safeDt = Math.min(dt, DEMO_CONFIG.animation.maxFrameDt);
     const px = playerPos.x;
     const pz = playerPos.z;
 
@@ -114,6 +122,8 @@ export class EnemySystem {
 
     this.mesh.poseBlender.beginFrame();
 
+    let candidateCount = 0;
+
     for (let i = 0; i < this.count; i++) {
       const dx = px - posX[i];
       const dz = pz - posZ[i];
@@ -122,6 +132,20 @@ export class EnemySystem {
       const curState = this.state[i];
       const typeIdx = enemyType[i];
       const attackRangeSq = this.attackRangeSq[typeIdx];
+      const rig = rigs[typeIdx];
+      const clip = rig.clips[STATE_NAMES[curState]];
+
+      // --- 1. Advance animProgress for the CURRENT active state first ---
+      if (clip.duration > 0) {
+        this.animProgress[i] += safeDt / clip.duration;
+      }
+      if (clip.loop) {
+        this.animProgress[i] %= 1;
+      } else if (this.animProgress[i] > 1) {
+        this.animProgress[i] = 1;
+      }
+
+      // --- 2. State transition logic ---
       let nextState = curState;
       let restartAttack = false;
 
@@ -191,9 +215,8 @@ export class EnemySystem {
       }
 
       const changed = nextState !== curState || restartAttack;
+
       if (changed) {
-        // Remember the outgoing clip progress so the crossfade starts from the
-        // current pose, and restart the new clip from t = 0.
         this.prevState[i] = curState;
         this.prevAnimProgress[i] = this.animProgress[i];
         this.state[i] = nextState;
@@ -206,25 +229,13 @@ export class EnemySystem {
         }
       }
 
-      // Advance the active clip progress (used by the AI/sound logic).
-      const rig = rigs[typeIdx];
-      const clip = rig.clips[STATE_NAMES[this.state[i]]];
-      if (clip.duration > 0) {
-        this.animProgress[i] += safeDt / clip.duration;
-      }
-      if (clip.loop) {
-        this.animProgress[i] %= 1;
-      } else if (this.animProgress[i] > 1) {
-        this.animProgress[i] = 1;
-      }
-
       let needWrite = changed;
       let dynamicRow = -1;
+      let queuedForBlend = false;
 
       if (this.isTransitioning[i] === 1) {
         needWrite = true;
 
-        // Keep the outgoing clip playing during the crossfade.
         if (this.transitionProgress[i] > 0) {
           const prevClip = rig.clips[STATE_NAMES[this.prevState[i]]];
           if (prevClip.duration > 0) {
@@ -238,37 +249,26 @@ export class EnemySystem {
         }
 
         this.transitionProgress[i] += safeDt / crossfadeDur;
+
         if (this.transitionProgress[i] >= 1) {
           this.transitionProgress[i] = 1;
           this.isTransitioning[i] = 0;
-        }
-
-        // Blend only for the near level; distant levels hard-cut on the GPU.
-        if (this.transitionProgress[i] < 1 && currentLod[i] === 0) {
-          const inFrame =
-            clip.frameOffset +
-            Math.floor(this.animProgress[i] * Math.max(0, clip.frameCount - 1));
-          const prevClip = rig.clips[STATE_NAMES[this.prevState[i]]];
-          const outFrame =
-            prevClip.frameOffset +
-            Math.floor(
-              this.prevAnimProgress[i] * Math.max(0, prevClip.frameCount - 1),
-            );
-          const row = this.mesh.poseBlender.blendInstance(
-            rig,
-            outFrame,
-            inFrame,
-            this.transitionProgress[i],
-          );
-          if (row >= 0) {
-            dynamicRow = row;
-          }
+          needWrite = true; // guarantees dynamicRow = -1 write
+        } else if (currentLod[i] !== 0) {
+          // Left LOD0 during transition: hard-cut, no blend needed
+          this.isTransitioning[i] = 0;
+          this.transitionProgress[i] = 1;
+          needWrite = true; // guarantees dynamicRow = -1 write
+        } else {
+          // Still in LOD0 and still transitioning: queue for blend
+          this.blendCandidatesIdx[candidateCount] = i;
+          this.blendCandidatesDistSq[candidateCount] = distSq;
+          candidateCount++;
+          queuedForBlend = true;
         }
       }
 
-      // Only touch the instance texture on state changes or crossfade frames;
-      // steady-state animation runs fully on the GPU from `startTime`.
-      if (needWrite) {
+      if (!queuedForBlend && needWrite) {
         this.mesh.writeInstanceAnim(
           i,
           dynamicRow,
@@ -278,5 +278,87 @@ export class EnemySystem {
         );
       }
     }
+
+    // --- 4. Process crossfade candidates (sorted by distance, nearest first) ---
+    if (candidateCount > 0) {
+      const capacity = this.mesh.poseBlender.rowCount;
+
+      for (let k = 0; k < candidateCount; k++) {
+        this.blendOrder[k] = k;
+      }
+
+      if (candidateCount > capacity) {
+        this.blendOrder.subarray(0, candidateCount).sort((a, b) => {
+          const da = this.blendCandidatesDistSq[a];
+          const db = this.blendCandidatesDistSq[b];
+          return da - db;
+        });
+      }
+
+      const blendLimit = Math.min(candidateCount, capacity);
+
+      for (let k = 0; k < blendLimit; k++) {
+        const idx = this.blendCandidatesIdx[this.blendOrder[k]];
+        const curState = this.state[idx];
+        const typeIdx = this.mesh.enemyType[idx];
+        const rig = rigs[typeIdx];
+        const clip = rig.clips[STATE_NAMES[curState]];
+        const prevClip = rig.clips[STATE_NAMES[this.prevState[idx]]];
+
+        const inFrame =
+          clip.frameOffset +
+          Math.floor(this.animProgress[idx] * Math.max(0, clip.frameCount - 1));
+        const outFrame =
+          prevClip.frameOffset +
+          Math.floor(
+            this.prevAnimProgress[idx] * Math.max(0, prevClip.frameCount - 1),
+          );
+
+        const row = this.mesh.poseBlender.blendInstance(
+          rig,
+          outFrame,
+          inFrame,
+          this.transitionProgress[idx],
+        );
+
+        if (row >= 0) {
+          this.mesh.writeInstanceAnim(
+            idx,
+            row,
+            this.startTime[idx],
+            typeIdx * 3 + curState,
+            this.mesh.texLayer[idx],
+          );
+        } else {
+          // Protective fallback: pool exhausted, hard-cut
+          this.isTransitioning[idx] = 0;
+          this.transitionProgress[idx] = 1;
+          this.mesh.writeInstanceAnim(
+            idx,
+            -1,
+            this.startTime[idx],
+            typeIdx * 3 + curState,
+            this.mesh.texLayer[idx],
+          );
+        }
+      }
+
+      // Overflow: hard-cut the remaining candidates (they skip the blend entirely)
+      for (let k = blendLimit; k < candidateCount; k++) {
+        const idx = this.blendCandidatesIdx[this.blendOrder[k]];
+        const typeIdx = this.mesh.enemyType[idx];
+        this.isTransitioning[idx] = 0;
+        this.transitionProgress[idx] = 1;
+        this.mesh.writeInstanceAnim(
+          idx,
+          -1,
+          this.startTime[idx],
+          typeIdx * 3 + this.state[idx],
+          this.mesh.texLayer[idx],
+        );
+      }
+    }
+
+    this.mesh.poseBlender.endFrame();
   }
 }

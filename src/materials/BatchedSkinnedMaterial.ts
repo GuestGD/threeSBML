@@ -63,11 +63,12 @@ export class BatchedSkinnedMaterial extends THREE.MeshStandardMaterial {
     this.defines = this.defines ?? {};
     this.defines.USE_MAP_ARRAY = 1;
     this.defines.SKIN_INFLUENCES = influenceCount;
-    this.defines.CLIP_DESC_COUNT = Math.max(1, typeCount * stateCount);
+    const clipDescCount = Math.max(1, typeCount * stateCount);
+    this.defines.CLIP_DESC_COUNT = clipDescCount;
     if (useDynamicPose) this.defines.USE_DYNAMIC_POSE = 1;
 
     this.customProgramCacheKey = () =>
-      `batched_skinned_${useDynamicPose ? "dyn" : "static"}_${influenceCount}`;
+      `batched_skinned_${useDynamicPose ? "dyn" : "static"}_${influenceCount}_${clipDescCount}`;
     this._patchMaterial();
   }
 

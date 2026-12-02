@@ -92,6 +92,12 @@ export class DemoApp {
     this.onResizeBound = () => {
       if (this.session) {
         this.session.sceneHandle.resize(window.innerWidth, window.innerHeight);
+        if (this.paused) {
+          this.renderer.render(
+            this.session.sceneHandle.scene,
+            this.session.sceneHandle.camera,
+          );
+        }
       } else {
         this.renderer.setSize(window.innerWidth, window.innerHeight, false);
       }
@@ -216,14 +222,26 @@ export class DemoApp {
     this.fpsAccum = 0;
     this.currentFps = 0;
 
-    const tick = (now: number): void => {
-      if (!this.session || this.disposed) return;
-      this.rafId = requestAnimationFrame(tick);
+    // If paused at loop start, render one frame and exit without scheduling RAF.
+    if (this.paused && this.session) {
+      this.renderer.render(
+        this.session.sceneHandle.scene,
+        this.session.sceneHandle.camera,
+      );
+      this.rafId = 0;
+      return;
+    }
 
-      let dt = (now - this.lastTime) / 1000;
+    const tick = (now: number): void => {
+      if (!this.session || this.disposed || this.paused) {
+        this.rafId = 0;
+        return;
+      }
+
+      let rawDt = (now - this.lastTime) / 1000;
       this.lastTime = now;
-      if (dt <= 0) dt = 1 / 60;
-      if (dt > 0.1) dt = 0.1;
+      if (rawDt <= 0) rawDt = 1 / 60;
+      const simDt = Math.min(rawDt, DEMO_CONFIG.animation.maxFrameDt);
 
       const {
         sceneHandle,
@@ -233,22 +251,17 @@ export class DemoApp {
         enemySystem,
       } = this.session;
 
-      if (this.paused) {
-        // Keep the scene visible behind the mobile gate but freeze the world.
-        this.renderer.render(sceneHandle.scene, sceneHandle.camera);
-        return;
-      }
-
-      playerController.update(dt);
-      batchedMesh.advanceTime(dt);
-      enemySystem.update(dt, sceneHandle.camera.position);
-      batchedMesh.updateLodAndSync(sceneHandle.camera.position);
-      audioPool.update(dt);
+      playerController.update(simDt);
+      batchedMesh.advanceTime(simDt);
+      batchedMesh.updateLods(sceneHandle.camera.position);
+      enemySystem.update(simDt, sceneHandle.camera.position);
+      batchedMesh.syncRenderData();
+      audioPool.update(simDt);
 
       this.renderer.render(sceneHandle.scene, sceneHandle.camera);
 
       this.frameCount++;
-      this.fpsAccum += dt;
+      this.fpsAccum += Math.min(rawDt, 0.25);
       if (this.fpsAccum >= 0.25) {
         this.currentFps = this.frameCount / this.fpsAccum;
         this.frameCount = 0;
@@ -265,6 +278,8 @@ export class DemoApp {
           lodCounts: Array.from(batchedMesh.lodCounts),
         });
       }
+
+      this.rafId = requestAnimationFrame(tick);
     };
 
     this.rafId = requestAnimationFrame(tick);
@@ -295,6 +310,20 @@ export class DemoApp {
     if (this.paused === paused) return;
     this.paused = paused;
     this.lastTime = performance.now();
+
+    if (paused) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = 0;
+      if (this.session) {
+        this.renderer.render(
+          this.session.sceneHandle.scene,
+          this.session.sceneHandle.camera,
+        );
+      }
+    } else if (this.session && !this.disposed && this.rafId === 0) {
+      this.startLoop();
+    }
+
     this.session?.playerController.setEnabled(!paused);
   }
 

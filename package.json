@@ -18,6 +18,7 @@
       "main.ts",
       "package.json",
       "README.md",
+      "AGENTS.md",
       "PLAN.md"
     ],
     "exclude": [

@@ -114,6 +114,8 @@ export const DEMO_CONFIG = {
   animation: {
     bakeFps: 30,
     crossfadeDuration: 0.18,
+    /** Max simulation delta per frame, shared by CPU and GPU. */
+    maxFrameDt: 0.05,
     /**
      * Extra rows reserved above the static baked frames inside the shared
      * bone texture. Used by the CPU pose blender for near-LOD crossfades.

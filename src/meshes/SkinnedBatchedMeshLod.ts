@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { DEMO_CONFIG } from "../config/demoConfig";
 import {
   getLodInfluenceCount,
   type CombinedBakedAnimations,
@@ -19,7 +20,6 @@ const UP_AXIS = new THREE.Vector3(0, 1, 0);
 const ANIM_STATES = ["dance", "chase", "attack"] as const;
 const ANIM_STATE_COUNT = ANIM_STATES.length;
 /** Upper bound used to clamp the per-frame simulation delta. */
-const MAX_FRAME_DT = 0.05;
 
 /**
  * Renders the whole enemy crowd with one THREE.BatchedMesh per absolute LOD
@@ -133,7 +133,7 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
 
     const poseBlender = new BonePoseBlender(
       baked,
-      Math.max(1, Math.min(totalEnemies, baked.dynamicRowCount)),
+      Math.min(totalEnemies, baked.dynamicRowCount),
     );
     this.poseBlender = poseBlender;
 
@@ -278,7 +278,7 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
 
   /** Advances the shared GPU clock. Call once per frame before enemy updates. */
   public advanceTime(dt: number): void {
-    const d = dt > MAX_FRAME_DT ? MAX_FRAME_DT : dt;
+    const d = Math.min(dt, DEMO_CONFIG.animation.maxFrameDt);
     if (d > 0) this.elapsed += d;
     this.timeUniform.value = this.elapsed;
     // Start every frame with a clean range list: the per-frame writes below
@@ -321,7 +321,7 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
     }
   }
 
-  public updateLodAndSync(cameraPos: THREE.Vector3): void {
+  public updateLods(cameraPos: THREE.Vector3): void {
     const cx = cameraPos.x;
     const cy = cameraPos.y;
     const cz = cameraPos.z;
@@ -359,10 +359,17 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
     }
 
     this.syncDirtyMatrices();
+  }
 
+  public syncRenderData(): void {
     if (this.instanceDataTexture.updateRanges.length > 0) {
       this.instanceDataTexture.needsUpdate = true;
     }
+  }
+
+  public updateLodAndSync(cameraPos: THREE.Vector3): void {
+    this.updateLods(cameraPos);
+    this.syncRenderData();
   }
 
   private syncDirtyMatrices(): void {
