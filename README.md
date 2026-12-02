@@ -4,7 +4,7 @@ A high-performance **Three.js (WebGL2)** crowd rendering demo showcasing **Skinn
 
 > **Live Demo:** [guestgd.github.io/threeSBML](https://guestgd.github.io/threeSBML/)
 
-![Crowd rendering demo screenshot](assets/threeSBML.jpg)
+![Crowd rendering demo screenshot](docs/threeSBML.jpg)
 
 ---
 
