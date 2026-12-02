@@ -10,7 +10,6 @@
   },
   "scripts": {
     "build": "vite build",
-    "deploy": "npx vite build --base=/threeSBML/ && xcopy /E /I dist ..\\deploy\\ && cd ..\\deploy && git add . && git commit -m \"deploy 0.2.2\" && git push origin gh-pages",
     "typecheck": "tsc --noEmit"
   },
   "ptd": {
@@ -22,7 +21,7 @@
       "PLAN.md"
     ],
     "exclude": [
-      "src-tauri/icons"
+      "dist"
     ],
     "output": "src.txt"
   }
