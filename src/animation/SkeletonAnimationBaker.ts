@@ -64,9 +64,63 @@ function findMatchingClip(
   return clips[0] ?? null;
 }
 
+interface BoneRestPose {
+  position: THREE.Vector3;
+  quaternion: THREE.Quaternion;
+  scale: THREE.Vector3;
+}
+
+function captureBoneRestPose(skeleton: THREE.Skeleton): BoneRestPose[] {
+  return skeleton.bones.map((bone) => ({
+    position: bone.position.clone(),
+    quaternion: bone.quaternion.clone(),
+    scale: bone.scale.clone(),
+  }));
+}
+
+function restoreBoneRestPose(
+  skeleton: THREE.Skeleton,
+  restPose: readonly BoneRestPose[],
+): void {
+  for (let i = 0; i < skeleton.bones.length; i++) {
+    const bone = skeleton.bones[i];
+    const rest = restPose[i];
+    bone.position.copy(rest.position);
+    bone.quaternion.copy(rest.quaternion);
+    bone.scale.copy(rest.scale);
+  }
+}
+
+const JOINT_SCALE_EPSILON = 1e-3;
+
+function assertUnitJointScale(
+  scale: THREE.Vector3,
+  clipName: string,
+  frame: number,
+  boneName: string,
+): void {
+  const finite =
+    Number.isFinite(scale.x) &&
+    Number.isFinite(scale.y) &&
+    Number.isFinite(scale.z);
+  const nearUnit =
+    Math.abs(scale.x - 1) <= JOINT_SCALE_EPSILON &&
+    Math.abs(scale.y - 1) <= JOINT_SCALE_EPSILON &&
+    Math.abs(scale.z - 1) <= JOINT_SCALE_EPSILON;
+
+  if (finite && nearUnit) return;
+
+  throw new Error(
+    `[SkeletonAnimationBaker] Joint "${boneName}" in clip "${clipName}" ` +
+      `at frame ${frame} has scale [${scale.x}, ${scale.y}, ${scale.z}]. ` +
+      `Quaternion skinning supports only uniform unit scale.`,
+  );
+}
+
 function bakeSingleClipData(
   root: THREE.Object3D,
   skinnedMesh: THREE.SkinnedMesh,
+  boneRestPose: readonly BoneRestPose[],
   clip: THREE.AnimationClip,
   fps: number,
   speed: number,
@@ -78,6 +132,7 @@ function bakeSingleClipData(
 } {
   const skeleton = skinnedMesh.skeleton;
   const bonesAmount = skeleton.bones.length;
+  restoreBoneRestPose(skeleton, boneRestPose);
   const sourceDuration = Math.max(clip.duration, 0.001);
   const safeSpeed = speed > 0 ? speed : 1;
   const duration = sourceDuration / safeSpeed;
@@ -107,6 +162,7 @@ function bakeSingleClipData(
       _tempMat.fromArray(boneMatrices, b * 16);
       _tempMat.decompose(_tempPos, _tempQuat, _tempScale);
       _tempQuat.normalize();
+      assertUnitJointScale(_tempScale, clip.name, f, skeleton.bones[b].name);
 
       const base = rowBase + b * 8;
       data[base + 0] = _tempQuat.x;
@@ -125,7 +181,7 @@ function bakeSingleClipData(
   mixer.uncacheClip(clip);
   mixer.uncacheRoot(root);
 
-  skeleton.pose();
+  restoreBoneRestPose(skeleton, boneRestPose);
   root.updateWorldMatrix(true, true);
   skeleton.update();
 
@@ -327,7 +383,13 @@ export function bakeCombinedEnemyAnimations(
 
     const primaryMesh = skinnedMeshes[0];
     const skeleton = primaryMesh.skeleton;
-    skeleton.pose();
+    // Capture the authored node-local rest transforms before any clip is
+    // applied. skeleton.pose() must not be used here: for glTF rigs whose
+    // inverse bind matrices contain scale (e.g. a 0.01 armature compensated
+    // by a 100x IBM), pose() writes that scale into the bones, and clips
+    // without scale tracks then bake at the wrong scale.
+    const boneRestPose = captureBoneRestPose(skeleton);
+    restoreBoneRestPose(skeleton, boneRestPose);
     root.updateWorldMatrix(true, true);
     skeleton.update();
 
@@ -355,10 +417,8 @@ export function bakeCombinedEnemyAnimations(
     const worldScale = sourceHeight > 1e-5 ? def.targetHeight / sourceHeight : 1;
     const footOffset = -minY * worldScale;
 
-    // Keep scale tracks: the rigs are exported under a 0.01-scaled armature,
-    // and the clips compensate that scale. Stripping them leaves every
-    // skinning matrix at 0.01 scale, which the quaternion skinning path
-    // (rotation + translation only) cannot represent, exploding the mesh.
+    // Keep every authored track. Filtering out a property (for example
+    // scale) is only safe if the baking path explicitly reproduces it.
     const glbClips = gltf.animations ?? [];
 
     const rigClips: TempClipEntry[] = [];
@@ -374,6 +434,7 @@ export function bakeCombinedEnemyAnimations(
       const baked = bakeSingleClipData(
         root,
         primaryMesh,
+        boneRestPose,
         clip,
         fps,
         def.clipSpeeds[state],
