@@ -2,7 +2,9 @@
 
 A high-performance **Three.js (WebGL2)** crowd rendering demo showcasing **Skinned BatchedMesh LOD** — hundreds to thousands of skeletal-animated enemies across multiple character types rendered with minimal draw calls, GPU-driven animation playback, per-LOD shader specialization, and `Texture2DArray` diffuse mapping.
 
-> **Live Demo:** `https://guestgd.github.io/threeSBML/`
+> **Live Demo:** [guestgd.github.io/threeSBML](https://guestgd.github.io/threeSBML/)
+
+![Crowd rendering demo screenshot](assets/threeSBML.jpg)
 
 ---
 
