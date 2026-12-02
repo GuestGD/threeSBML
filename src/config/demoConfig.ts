@@ -103,9 +103,13 @@ export const DEMO_CONFIG = {
   /** Slider bounds: number of enemies PER type (total = countPerType * 3) */
   enemiesPerType: {
     min: 10,
-    max: 1000,
+    max: 10000,
     default: 100,
     step: 10,
+    /** Preset used on touch devices: phones cannot carry the desktop crowd. */
+    mobileDefault: 30,
+    /** Upper bound offered by the slider on touch devices. */
+    mobileMax: 300,
   },
   animation: {
     bakeFps: 30,
@@ -137,6 +141,14 @@ export const DEMO_CONFIG = {
     sprintSpeed: 15.0,
     mouseSensitivity: 0.0022,
     spawnPaddingFromGrid: 12.0,
+  },
+  mobile: {
+    /** Radius of the virtual joystick base, CSS pixels. */
+    joystickRadius: 74,
+    /** Fraction of the stick travel ignored around the center. */
+    joystickDeadZone: 0.14,
+    /** Camera rotation in radians per CSS pixel of touch drag. */
+    touchLookSensitivity: 0.005,
   },
   ai: {
     aggroRadius: 14.0,

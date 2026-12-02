@@ -41,6 +41,20 @@ export class AudioPoolManager {
     this.elapsed += dt;
   }
 
+  /**
+   * Resumes the shared AudioContext from inside a user gesture. Mobile
+   * browsers keep audio suspended until a gesture reaches the context, and the
+   * context is created after the "START" tap, so the first in-game touch has
+   * to unlock it.
+   */
+  public unlock(): void {
+    if (this.disposed) return;
+    const ctx = this.listener.context;
+    if (ctx.state === "suspended") {
+      void ctx.resume().catch(() => {});
+    }
+  }
+
   public playAttack(enemyId: EnemyId): void {
     if (this.disposed) return;
 

@@ -29,9 +29,13 @@ export class DemoUi {
 
   constructor(
     root: HTMLElement,
+    private readonly isTouch: boolean,
     onStart: (enemiesPerType: number) => void,
     onRestart: () => void,
   ) {
+    if (this.isTouch) {
+      this.enemiesPerType = DEMO_CONFIG.enemiesPerType.mobileDefault;
+    }
     // --- Startup Overlay ---
     this.startupOverlay = document.createElement("div");
     this.startupOverlay.className = "startup-overlay";
@@ -66,7 +70,11 @@ export class DemoUi {
     this.sliderInput.className = "slider-input";
     this.sliderInput.type = "range";
     this.sliderInput.min = String(DEMO_CONFIG.enemiesPerType.min);
-    this.sliderInput.max = String(DEMO_CONFIG.enemiesPerType.max);
+    this.sliderInput.max = String(
+      this.isTouch
+        ? DEMO_CONFIG.enemiesPerType.mobileMax
+        : DEMO_CONFIG.enemiesPerType.max,
+    );
     this.sliderInput.step = String(DEMO_CONFIG.enemiesPerType.step);
     this.sliderInput.value = String(this.enemiesPerType);
 
@@ -107,8 +115,9 @@ export class DemoUi {
 
     this.hudHint = document.createElement("div");
     this.hudHint.className = "hud-hint hidden";
-    this.hudHint.textContent =
-      "Click scene to lock mouse • WASD / Arrows to move • Shift to sprint • Esc to unlock";
+    this.hudHint.textContent = this.isTouch
+      ? "Left stick to move • Drag the right side to look"
+      : "Click scene to lock mouse • WASD / Arrows to move • Shift to sprint • Esc to unlock";
 
     root.append(
       this.startupOverlay,

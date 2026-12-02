@@ -23,6 +23,151 @@ body,
   width: 100%;
   height: 100%;
   outline: none;
+  touch-action: none;
+}
+
+/* Fullscreen playback: keep the letterbox background in theme. */
+:fullscreen {
+  background: #0b0f14;
+  overscroll-behavior: none;
+}
+
+/* --- Mobile gate: rotate to landscape / enter fullscreen --- */
+.mobile-gate {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+    max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  background: radial-gradient(
+    circle at center,
+    rgba(20, 28, 38, 0.94) 0%,
+    rgba(9, 12, 16, 0.98) 100%
+  );
+  cursor: pointer;
+  touch-action: none;
+}
+
+.mobile-gate-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  max-width: min(420px, 88vw);
+}
+
+.mobile-gate-icon {
+  width: 64px;
+  height: 64px;
+  color: #58d5e8;
+  margin-bottom: 6px;
+  transform-origin: 50% 50%;
+}
+
+.mobile-gate-icon svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.mobile-gate-icon.is-rotating {
+  animation: gate-rotate 2.6s ease-in-out infinite;
+}
+
+@keyframes gate-rotate {
+  0%,
+  22% {
+    transform: rotate(0deg);
+  }
+  58%,
+  100% {
+    transform: rotate(-90deg);
+  }
+}
+
+.mobile-gate-title {
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #58d5e8;
+}
+
+.mobile-gate-text {
+  font-size: 13px;
+  line-height: 1.5;
+  color: #8b9bb0;
+}
+
+.mobile-gate-hint {
+  margin-top: 10px;
+  padding: 9px 16px;
+  border: 1px solid rgba(255, 157, 92, 0.5);
+  border-radius: 4px;
+  background: rgba(255, 157, 92, 0.12);
+  color: #ff9d5c;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+/* --- Touch controls --- */
+.joystick-zone {
+  position: fixed;
+  left: 0;
+  bottom: 0;
+  width: 50%;
+  height: 62%;
+  z-index: 12;
+  touch-action: none;
+  overscroll-behavior: none;
+}
+
+.joystick-base {
+  position: absolute;
+  left: 0;
+  top: 0;
+  border-radius: 50%;
+  border: 2px solid rgba(88, 213, 232, 0.35);
+  background: radial-gradient(
+    circle,
+    rgba(88, 213, 232, 0.16) 0%,
+    rgba(11, 15, 20, 0.3) 72%
+  );
+  opacity: 0;
+  transition: opacity 0.12s ease;
+  pointer-events: none;
+  will-change: transform;
+}
+
+.joystick-zone.is-active .joystick-base {
+  opacity: 1;
+}
+
+.joystick-knob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  border-radius: 50%;
+  background: rgba(88, 213, 232, 0.34);
+  border: 2px solid rgba(88, 213, 232, 0.8);
+  box-shadow: 0 0 18px rgba(0, 0, 0, 0.45);
+  will-change: transform;
+}
+
+.look-zone {
+  position: fixed;
+  right: 0;
+  top: 0;
+  width: 50%;
+  height: 100%;
+  z-index: 9;
+  touch-action: none;
+  overscroll-behavior: none;
 }
 
 .startup-overlay {
@@ -172,4 +317,42 @@ body,
 
 .hidden {
   display: none !important;
+}
+
+/* Compact HUD on phones so it does not fight the touch controls. */
+@media (max-width: 900px) {
+  .hud-overlay {
+    top: max(8px, env(safe-area-inset-top));
+    left: max(8px, env(safe-area-inset-left));
+    padding: 6px 9px;
+    font-size: 10px;
+    max-width: 56vw;
+  }
+
+  .hud-actions {
+    top: max(8px, env(safe-area-inset-top));
+    right: max(8px, env(safe-area-inset-right));
+  }
+
+  .hud-btn {
+    padding: 10px 14px;
+    font-size: 11px;
+  }
+
+  .hud-hint {
+    bottom: calc(16px + env(safe-area-inset-bottom));
+    font-size: 10px;
+    max-width: 92vw;
+    text-align: center;
+    white-space: nowrap;
+  }
+
+  .startup-card {
+    padding: 20px;
+    gap: 14px;
+  }
+
+  .startup-title {
+    font-size: 17px;
+  }
 }

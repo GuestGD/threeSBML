@@ -11,6 +11,11 @@ export class PlayerController {
   private enabled = true;
   private disposed = false;
 
+  /** Analog touch input: -1..1, forward positive. */
+  private touchForward = 0;
+  /** Analog touch input: -1..1, right positive. */
+  private touchStrafe = 0;
+
   private readonly halfBound: number;
 
   // Scratch vectors (Zero-GC in update)
@@ -31,6 +36,8 @@ export class PlayerController {
     groundSize: number,
     spawnZ: number,
     private readonly terrainHeight: (x: number, z: number) => number,
+    /** Desktop-only: touch devices use the look pad instead of pointer lock. */
+    private readonly pointerLockEnabled: boolean = true,
   ) {
     this.halfBound = Math.max(4, groundSize * 0.5 - 2);
 
@@ -61,16 +68,49 @@ export class PlayerController {
     this.enabled = enabled;
     if (!enabled) {
       this.heldKeys.clear();
+      this.touchForward = 0;
+      this.touchStrafe = 0;
     }
+  }
+
+  /** Feeds the virtual joystick input; components are -1..1. */
+  public setTouchMove(strafe: number, forward: number): void {
+    if (!this.enabled) return;
+    this.touchStrafe = THREE.MathUtils.clamp(strafe, -1, 1);
+    this.touchForward = THREE.MathUtils.clamp(forward, -1, 1);
+  }
+
+  /** Feeds a touch look drag in CSS pixels. */
+  public applyTouchLook(dx: number, dy: number): void {
+    if (!this.enabled) return;
+    const sens = DEMO_CONFIG.mobile.touchLookSensitivity;
+    this.yaw -= dx * sens;
+    this.pitch = THREE.MathUtils.clamp(
+      this.pitch - dy * sens,
+      -MAX_PITCH,
+      MAX_PITCH,
+    );
+    this.applyRotation();
   }
 
   public update(dt: number): void {
     if (!this.enabled || this.disposed) return;
 
-    const fwdInput =
-      (this.isForward() ? 1 : 0) - (this.isBackward() ? 1 : 0);
-    const strafeInput =
-      (this.isRight() ? 1 : 0) - (this.isLeft() ? 1 : 0);
+    // Keyboard and touch add up; a stick pushed halfway walks half speed.
+    const fwdInput = THREE.MathUtils.clamp(
+      (this.isForward() ? 1 : 0) -
+        (this.isBackward() ? 1 : 0) +
+        this.touchForward,
+      -1,
+      1,
+    );
+    const strafeInput = THREE.MathUtils.clamp(
+      (this.isRight() ? 1 : 0) -
+        (this.isLeft() ? 1 : 0) +
+        this.touchStrafe,
+      -1,
+      1,
+    );
 
     if (fwdInput === 0 && strafeInput === 0) return;
 
@@ -86,8 +126,10 @@ export class PlayerController {
       .addScaledVector(this._forward, fwdInput)
       .addScaledVector(this._right, strafeInput);
 
+    // Keep analog magnitude for partial stick travel, but never exceed unit
+    // length (diagonal keyboard input would otherwise be 1.41x faster).
     const lenSq = this._move.lengthSq();
-    if (lenSq > 0) {
+    if (lenSq > 1) {
       this._move.multiplyScalar(1 / Math.sqrt(lenSq));
     }
 
@@ -163,12 +205,16 @@ export class PlayerController {
   }
 
   private handleCanvasClick(): void {
-    if (!this.enabled || this.isPointerLocked) return;
+    if (!this.pointerLockEnabled || !this.enabled || this.isPointerLocked) {
+      return;
+    }
     this.canvas.requestPointerLock?.();
   }
 
   private handleWindowBlur(): void {
     this.heldKeys.clear();
+    this.touchForward = 0;
+    this.touchStrafe = 0;
   }
 
   public dispose(): void {

@@ -12,6 +12,8 @@ import { AudioPoolManager } from "./audio/AudioPoolManager";
 import { EnemySystem } from "./systems/EnemySystem";
 import { DemoUi } from "./ui/DemoUi";
 import { createHillShape } from "./world/Terrain";
+import { detectDevice } from "./systems/deviceInfo";
+import { MobileControls } from "./systems/MobileControls";
 
 interface ActiveSession {
   sceneHandle: DemoSceneHandle;
@@ -26,6 +28,8 @@ export class DemoApp {
   private readonly canvas: HTMLCanvasElement;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly ui: DemoUi;
+  private readonly device = detectDevice();
+  private mobileControls: MobileControls | null = null;
 
   private cachedAssets: LoadedAssets | null = null;
   private session: ActiveSession | null = null;
@@ -35,7 +39,9 @@ export class DemoApp {
   private frameCount = 0;
   private fpsAccum = 0;
   private currentFps = 0;
+  private paused = false;
   private disposed = false;
+  private audioUnlockBound: (() => void) | null = null;
 
   private readonly onResizeBound: () => void;
 
@@ -47,9 +53,14 @@ export class DemoApp {
     this.renderer = new THREE.WebGLRenderer({
       canvas: this.canvas,
       antialias: true,
+      reversedDepthBuffer: true,
       powerPreference: "high-performance",
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    // Phones gain little from 2x DPR on a 300k-triangle scene; cap lower there.
+    const maxPixelRatio = this.device.isTouch ? 1.5 : 2;
+    this.renderer.setPixelRatio(
+      Math.min(window.devicePixelRatio || 1, maxPixelRatio),
+    );
     this.renderer.setSize(window.innerWidth, window.innerHeight, false);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure =
@@ -57,7 +68,10 @@ export class DemoApp {
 
     this.ui = new DemoUi(
       this.container,
+      this.device.isTouch,
       (enemiesPerType) => {
+        // The tap is a user gesture, so fullscreen can be requested here.
+        this.mobileControls?.requestFullscreen();
         void this.startSession(enemiesPerType);
       },
       () => {
@@ -65,6 +79,15 @@ export class DemoApp {
         this.ui.showStartup();
       },
     );
+
+    if (this.device.isTouch) {
+      this.mobileControls = new MobileControls(this.container, {
+        onPauseChange: (paused) => this.setPaused(paused),
+        onMove: (strafe, forward) =>
+          this.session?.playerController.setTouchMove(strafe, forward),
+        onLook: (dx, dy) => this.session?.playerController.applyTouchLook(dx, dy),
+      });
+    }
 
     this.onResizeBound = () => {
       if (this.session) {
@@ -101,7 +124,9 @@ export class DemoApp {
 
       this.ui.setLoading(true, "Baking skeletal animations...");
       // Yield one frame so the loading text paints before synchronous baking
-      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => resolve()),
+      );
       if (token !== this.startToken || this.disposed) return;
 
       const assets = this.cachedAssets;
@@ -137,12 +162,15 @@ export class DemoApp {
         sceneHandle.groundSize,
         playerSpawnZ,
         sceneHandle.terrainHeight,
+        !this.device.isTouch,
       );
+      playerController.setEnabled(!this.paused);
 
       const audioPool = new AudioPoolManager(
         sceneHandle.camera,
         assets.attackSounds,
       );
+      this.bindAudioUnlock(audioPool);
 
       const enemySystem = new EnemySystem(
         batchedMesh,
@@ -165,6 +193,7 @@ export class DemoApp {
       };
 
       this.ui.showHud();
+      this.mobileControls?.setGameActive(true);
       this.startLoop();
     } catch (err) {
       console.error("[DemoApp] Failed to start session:", err);
@@ -200,6 +229,12 @@ export class DemoApp {
         enemySystem,
       } = this.session;
 
+      if (this.paused) {
+        // Keep the scene visible behind the mobile gate but freeze the world.
+        this.renderer.render(sceneHandle.scene, sceneHandle.camera);
+        return;
+      }
+
       playerController.update(dt);
       enemySystem.update(dt, sceneHandle.camera.position);
       batchedMesh.updateLodAndSync(sceneHandle.camera.position);
@@ -230,10 +265,42 @@ export class DemoApp {
     this.rafId = requestAnimationFrame(tick);
   }
 
+  /**
+   * Resumes the WebAudio context on the first in-game touch/click. Mobile
+   * browsers keep it suspended otherwise, silencing every attack sound.
+   */
+  private bindAudioUnlock(audioPool: AudioPoolManager): void {
+    this.unbindAudioUnlock();
+    const unlock = (): void => audioPool.unlock();
+    this.audioUnlockBound = unlock;
+    window.addEventListener("pointerdown", unlock, { passive: true });
+  }
+
+  private unbindAudioUnlock(): void {
+    if (!this.audioUnlockBound) return;
+    window.removeEventListener("pointerdown", this.audioUnlockBound);
+    this.audioUnlockBound = null;
+  }
+
+  /**
+   * Freezes simulation while the mobile gate (rotate / fullscreen prompt) is
+   * on screen. Rendering continues so the frozen world stays visible.
+   */
+  private setPaused(paused: boolean): void {
+    if (this.paused === paused) return;
+    this.paused = paused;
+    this.lastTime = performance.now();
+    this.session?.playerController.setEnabled(!paused);
+  }
+
   private stopSession(): void {
     this.startToken++;
     cancelAnimationFrame(this.rafId);
     this.rafId = 0;
+
+    this.mobileControls?.setGameActive(false);
+    this.paused = this.mobileControls?.isBlocked ?? false;
+    this.unbindAudioUnlock();
 
     const active = this.session;
     this.session = null;
@@ -253,6 +320,9 @@ export class DemoApp {
 
     this.stopSession();
     window.removeEventListener("resize", this.onResizeBound);
+
+    this.mobileControls?.dispose();
+    this.mobileControls = null;
 
     if (this.cachedAssets) {
       this.cachedAssets.dispose();
