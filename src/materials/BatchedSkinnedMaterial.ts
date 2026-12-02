@@ -3,18 +3,26 @@ import * as THREE from "three";
 export interface BatchedSkinnedMaterialOptions
   extends THREE.MeshStandardMaterialParameters {
   boneTexture: THREE.DataTexture;
+  /** Small texture with per-instance crossfaded poses built on the CPU. */
+  dynamicBoneTexture: THREE.DataTexture;
+  /** Number of rows in `boneTexture`; rows above it belong to the dynamic one. */
+  staticBoneRows: number;
   instanceDataTexture: THREE.DataTexture;
   instanceDataTexWidth: number;
 }
 
 export class BatchedSkinnedMaterial extends THREE.MeshStandardMaterial {
   public boneTexture: THREE.DataTexture;
+  public dynamicBoneTexture: THREE.DataTexture;
+  public staticBoneRows: number;
   public instanceDataTexture: THREE.DataTexture;
   public instanceDataTexWidth: number;
 
   constructor(options: BatchedSkinnedMaterialOptions) {
     const {
       boneTexture,
+      dynamicBoneTexture,
+      staticBoneRows,
       instanceDataTexture,
       instanceDataTexWidth,
       ...standardOptions
@@ -23,13 +31,15 @@ export class BatchedSkinnedMaterial extends THREE.MeshStandardMaterial {
     super(standardOptions);
 
     this.boneTexture = boneTexture;
+    this.dynamicBoneTexture = dynamicBoneTexture;
+    this.staticBoneRows = staticBoneRows;
     this.instanceDataTexture = instanceDataTexture;
     this.instanceDataTexWidth = instanceDataTexWidth;
 
     this.defines = this.defines ?? {};
     this.defines.USE_MAP_ARRAY = 1;
 
-    this.customProgramCacheKey = () => "batched_skinned_array_std_v1";
+    this.customProgramCacheKey = () => "batched_skinned_array_std_v2";
     this._patchMaterial();
   }
 
@@ -41,9 +51,21 @@ export class BatchedSkinnedMaterial extends THREE.MeshStandardMaterial {
     this.instanceDataTexWidth = width;
   }
 
+  public setDynamicBoneTexture(
+    texture: THREE.DataTexture,
+    staticBoneRows: number,
+  ): void {
+    this.dynamicBoneTexture = texture;
+    this.staticBoneRows = staticBoneRows;
+  }
+
   private _patchMaterial(): void {
     this.onBeforeCompile = (shader) => {
       shader.uniforms.boneTexture = { value: this.boneTexture };
+      shader.uniforms.dynamicBoneTexture = {
+        value: this.dynamicBoneTexture,
+      };
+      shader.uniforms.staticBoneRows = { value: this.staticBoneRows };
       shader.uniforms.instanceDataTexture = {
         value: this.instanceDataTexture,
       };
@@ -62,6 +84,8 @@ attribute vec4 skinIndex;
 attribute vec4 skinWeight;
 
 uniform highp sampler2D boneTexture;
+uniform highp sampler2D dynamicBoneTexture;
+uniform float staticBoneRows;
 uniform highp sampler2D instanceDataTexture;
 uniform float instanceDataTexWidth;
 
@@ -69,6 +93,19 @@ varying float vMapLayer;
 
 vec4 g_boneQ[4];
 vec3 g_boneT[4];
+
+vec4 fetchBoneTexel(int x, int row) {
+  // Rows above the static bone texture belong to the CPU-built crossfade
+  // poses, addressed with a unified row index.
+  if (float(row) >= staticBoneRows) {
+    return texelFetch(
+      dynamicBoneTexture,
+      ivec2(x, row - int(staticBoneRows + 0.5)),
+      0
+    );
+  }
+  return texelFetch(boneTexture, ivec2(x, row), 0);
+}
 
 vec3 rotateByQuat(vec4 q, vec3 v) {
   return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
@@ -86,21 +123,21 @@ void getBlendedBoneTransform(
   int xT = xQ + 1;
 
   if (w >= 0.9999) {
-    outQ = texelFetch(boneTexture, ivec2(xQ, currY), 0);
-    outT = texelFetch(boneTexture, ivec2(xT, currY), 0).xyz;
+    outQ = fetchBoneTexel(xQ, currY);
+    outT = fetchBoneTexel(xT, currY).xyz;
     return;
   }
   if (w <= 0.0001) {
-    outQ = texelFetch(boneTexture, ivec2(xQ, prevY), 0);
-    outT = texelFetch(boneTexture, ivec2(xT, prevY), 0).xyz;
+    outQ = fetchBoneTexel(xQ, prevY);
+    outT = fetchBoneTexel(xT, prevY).xyz;
     return;
   }
 
-  vec4 qA = texelFetch(boneTexture, ivec2(xQ, prevY), 0);
-  vec3 tA = texelFetch(boneTexture, ivec2(xT, prevY), 0).xyz;
+  vec4 qA = fetchBoneTexel(xQ, prevY);
+  vec3 tA = fetchBoneTexel(xT, prevY).xyz;
 
-  vec4 qB = texelFetch(boneTexture, ivec2(xQ, currY), 0);
-  vec3 tB = texelFetch(boneTexture, ivec2(xT, currY), 0).xyz;
+  vec4 qB = fetchBoneTexel(xQ, currY);
+  vec3 tB = fetchBoneTexel(xT, currY).xyz;
 
   // Shortest path for NLERP
   if (dot(qA, qB) < 0.0) {

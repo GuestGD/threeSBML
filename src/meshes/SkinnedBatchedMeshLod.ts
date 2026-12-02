@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { CombinedBakedAnimations } from "../animation/SkeletonAnimationBaker";
+import { BonePoseBlender } from "../animation/BonePoseBlender";
 import { BatchedSkinnedMaterial } from "../materials/BatchedSkinnedMaterial";
 
 export interface GridLayoutInfo {
@@ -12,10 +13,14 @@ export interface GridLayoutInfo {
 
 const INSTANCE_DATA_TEX_WIDTH = 256;
 const UP_AXIS = new THREE.Vector3(0, 1, 0);
+/** How many simultaneous localized crossfade poses can be blended per frame. */
+const DYNAMIC_POSE_POOL_ROWS = 96;
 
 export class SkinnedBatchedMeshLod extends THREE.BatchedMesh {
   public readonly totalEnemies: number;
   public readonly gridInfo: GridLayoutInfo;
+  /** Builds hierarchy-correct crossfade poses for nearby enemies. */
+  public readonly poseBlender: BonePoseBlender;
 
   // SoA transform & metadata arrays
   public readonly posX: Float32Array;
@@ -86,9 +91,16 @@ export class SkinnedBatchedMeshLod extends THREE.BatchedMesh {
     instanceDataTexture.flipY = false;
     instanceDataTexture.needsUpdate = true;
 
+    const poseBlender = new BonePoseBlender(
+      baked,
+      Math.max(1, Math.min(totalEnemies, DYNAMIC_POSE_POOL_ROWS)),
+    );
+
     const material = new BatchedSkinnedMaterial({
       map: enemiesDiffuseArray,
       boneTexture: baked.boneTexture,
+      dynamicBoneTexture: poseBlender.texture,
+      staticBoneRows: Math.max(1, baked.totalFrames),
       instanceDataTexture,
       instanceDataTexWidth: INSTANCE_DATA_TEX_WIDTH,
       roughness: 0.78,
@@ -99,6 +111,7 @@ export class SkinnedBatchedMeshLod extends THREE.BatchedMesh {
     super(totalEnemies, maxVertexCount, maxIndexCount, material);
 
     this.totalEnemies = totalEnemies;
+    this.poseBlender = poseBlender;
     this.instanceDataArray = instanceDataArray;
     this.instanceDataTexture = instanceDataTexture;
     this.skinnedMaterial = material;
@@ -279,6 +292,7 @@ export class SkinnedBatchedMeshLod extends THREE.BatchedMesh {
   }
 
   public override dispose(): this {
+    this.poseBlender.dispose();
     this.instanceDataTexture.dispose();
     this.skinnedMaterial.dispose();
     super.dispose();

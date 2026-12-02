@@ -115,6 +115,8 @@ export class EnemySystem {
     const currentLod = this.mesh.currentLod;
     const rigs = this.baked.rigs;
 
+    this.mesh.poseBlender.beginFrame();
+
     for (let i = 0; i < this.count; i++) {
       if (this.attackCooldown[i] > 0) {
         this.attackCooldown[i] = Math.max(0, this.attackCooldown[i] - safeDt);
@@ -232,6 +234,8 @@ export class EnemySystem {
         Math.floor(this.animProgress[i] * Math.max(0, clip.frameCount - 1));
       this.currFrame[i] = frame;
 
+      let prevFrame = this.prevFrame[i];
+      let currFrame = frame;
       let weight = 1.0;
       if (this.isTransitioning[i] === 1) {
         // Keep the outgoing clip playing during the crossfade. On the first
@@ -252,6 +256,7 @@ export class EnemySystem {
             Math.floor(
               this.prevAnimProgress[i] * Math.max(0, prevClip.frameCount - 1),
             );
+          prevFrame = this.prevFrame[i];
         }
 
         this.transitionProgress[i] += safeDt / crossfadeDur;
@@ -259,11 +264,27 @@ export class EnemySystem {
           this.transitionProgress[i] = 1;
           this.isTransitioning[i] = 0;
         }
-        // Skip crossfade interpolation on distant LODs to save bone fetches
-        weight = currentLod[i] === 0 ? this.transitionProgress[i] : 1.0;
+
+        if (this.transitionProgress[i] < 1) {
+          if (currentLod[i] === 0) {
+            // Blend in local bone space, then feed the rebuilt skinning
+            // matrices to this instance. Blending world-space matrices
+            // instead stretches bone chains and creates spaghetti vertices.
+            const dynamicRow = this.mesh.poseBlender.blendInstance(
+              rig,
+              prevFrame,
+              frame,
+              this.transitionProgress[i],
+            );
+            if (dynamicRow >= 0) {
+              prevFrame = dynamicRow;
+              currFrame = dynamicRow;
+            }
+          }
+        }
       }
 
-      this.mesh.writeInstanceAnim(i, this.prevFrame[i], frame, weight);
+      this.mesh.writeInstanceAnim(i, prevFrame, currFrame, weight);
     }
   }
 }
