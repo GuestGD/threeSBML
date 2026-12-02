@@ -3,21 +3,18 @@ import * as THREE from "three";
 export interface BatchedSkinnedMaterialOptions
   extends THREE.MeshStandardMaterialParameters {
   boneTexture: THREE.DataTexture;
-  bindPoseTexture: THREE.DataTexture;
   instanceDataTexture: THREE.DataTexture;
   instanceDataTexWidth: number;
 }
 
 export class BatchedSkinnedMaterial extends THREE.MeshStandardMaterial {
   public boneTexture: THREE.DataTexture;
-  public bindPoseTexture: THREE.DataTexture;
   public instanceDataTexture: THREE.DataTexture;
   public instanceDataTexWidth: number;
 
   constructor(options: BatchedSkinnedMaterialOptions) {
     const {
       boneTexture,
-      bindPoseTexture,
       instanceDataTexture,
       instanceDataTexWidth,
       ...standardOptions
@@ -26,7 +23,6 @@ export class BatchedSkinnedMaterial extends THREE.MeshStandardMaterial {
     super(standardOptions);
 
     this.boneTexture = boneTexture;
-    this.bindPoseTexture = bindPoseTexture;
     this.instanceDataTexture = instanceDataTexture;
     this.instanceDataTexWidth = instanceDataTexWidth;
 
@@ -48,7 +44,6 @@ export class BatchedSkinnedMaterial extends THREE.MeshStandardMaterial {
   private _patchMaterial(): void {
     this.onBeforeCompile = (shader) => {
       shader.uniforms.boneTexture = { value: this.boneTexture };
-      shader.uniforms.bindPoseTexture = { value: this.bindPoseTexture };
       shader.uniforms.instanceDataTexture = {
         value: this.instanceDataTexture,
       };
@@ -67,7 +62,6 @@ attribute vec4 skinIndex;
 attribute vec4 skinWeight;
 
 uniform highp sampler2D boneTexture;
-uniform highp sampler2D bindPoseTexture;
 uniform highp sampler2D instanceDataTexture;
 uniform float instanceDataTexWidth;
 
@@ -82,7 +76,6 @@ vec3 rotateByQuat(vec4 q, vec3 v) {
 
 void getBlendedBoneTransform(
   int boneIndex,
-  int enemyType,
   int prevY,
   int currY,
   float w,
@@ -109,16 +102,13 @@ void getBlendedBoneTransform(
   vec4 qB = texelFetch(boneTexture, ivec2(xQ, currY), 0);
   vec3 tB = texelFetch(boneTexture, ivec2(xT, currY), 0).xyz;
 
-  vec3 bindPos = texelFetch(bindPoseTexture, ivec2(boneIndex, enemyType), 0).xyz;
-
-  vec3 pA = rotateByQuat(qA, bindPos) + tA;
-  vec3 pB = rotateByQuat(qB, bindPos) + tB;
-
-  qB = (dot(qA, qB) < 0.0) ? -qB : qB;
+  // Shortest path for NLERP
+  if (dot(qA, qB) < 0.0) {
+    qB = -qB;
+  }
 
   outQ = normalize(mix(qA, qB, w));
-  vec3 outP = mix(pA, pB, w);
-  outT = outP - rotateByQuat(outQ, bindPos);
+  outT = mix(tA, tB, w);
 }
 `,
       );
@@ -147,34 +137,33 @@ void getBlendedBoneTransform(
   int prevY = int(instAnim.x + 0.5);
   int currY = int(instAnim.y + 0.5);
   float blendW = instAnim.z;
-  int enemyType = int(instAnim.w + 0.5);
   vMapLayer = instMeta.x;
 
   vec3 skinnedNormal = vec3(0.0);
   if (skinWeight.x > 0.0001) {
     getBlendedBoneTransform(
-      int(skinIndex.x + 0.5), enemyType, prevY, currY, blendW,
+      int(skinIndex.x + 0.5), prevY, currY, blendW,
       g_boneQ[0], g_boneT[0]
     );
     skinnedNormal += rotateByQuat(g_boneQ[0], objectNormal) * skinWeight.x;
   }
   if (skinWeight.y > 0.0001) {
     getBlendedBoneTransform(
-      int(skinIndex.y + 0.5), enemyType, prevY, currY, blendW,
+      int(skinIndex.y + 0.5), prevY, currY, blendW,
       g_boneQ[1], g_boneT[1]
     );
     skinnedNormal += rotateByQuat(g_boneQ[1], objectNormal) * skinWeight.y;
   }
   if (skinWeight.z > 0.0001) {
     getBlendedBoneTransform(
-      int(skinIndex.z + 0.5), enemyType, prevY, currY, blendW,
+      int(skinIndex.z + 0.5), prevY, currY, blendW,
       g_boneQ[2], g_boneT[2]
     );
     skinnedNormal += rotateByQuat(g_boneQ[2], objectNormal) * skinWeight.z;
   }
   if (skinWeight.w > 0.0001) {
     getBlendedBoneTransform(
-      int(skinIndex.w + 0.5), enemyType, prevY, currY, blendW,
+      int(skinIndex.w + 0.5), prevY, currY, blendW,
       g_boneQ[3], g_boneT[3]
     );
     skinnedNormal += rotateByQuat(g_boneQ[3], objectNormal) * skinWeight.w;

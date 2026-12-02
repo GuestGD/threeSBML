@@ -31,8 +31,6 @@ export interface BakedEnemyRig {
 export interface CombinedBakedAnimations {
   /** Shared RGBA32F texture: width = maxBones * 2, height = totalFramesAllTypes */
   boneTexture: THREE.DataTexture;
-  /** Shared RGBA32F texture: width = maxBones, height = enemyTypesCount */
-  bindPoseTexture: THREE.DataTexture;
   rigs: BakedEnemyRig[];
   rigsById: Map<EnemyId, BakedEnemyRig>;
   maxBones: number;
@@ -46,8 +44,6 @@ const _tempMat = new THREE.Matrix4();
 const _tempPos = new THREE.Vector3();
 const _tempQuat = new THREE.Quaternion();
 const _tempScale = new THREE.Vector3();
-const _bindInverse = new THREE.Matrix4();
-const _normalMat = new THREE.Matrix3();
 const _sortWeights = new Float32Array(4);
 const _sortIndices = new Float32Array(4);
 
@@ -66,14 +62,6 @@ function findMatchingClip(
     if (partial) return partial;
   }
   return clips[0] ?? null;
-}
-
-function stripScaleTracks(clip: THREE.AnimationClip): THREE.AnimationClip {
-  const cloned = clip.clone();
-  cloned.tracks = cloned.tracks.filter(
-    (track) => !track.name.toLowerCase().endsWith(".scale"),
-  );
-  return cloned;
 }
 
 function bakeSingleClipData(
@@ -143,18 +131,6 @@ function bakeSingleClipData(
 
   return { data, frameCount, duration, bonesAmount };
 }
-
-function computeBindWorldPositions(skeleton: THREE.Skeleton): Float32Array {
-  const bonesAmount = skeleton.bones.length;
-  const out = new Float32Array(bonesAmount * 3);
-  for (let i = 0; i < bonesAmount; i++) {
-    _bindInverse.copy(skeleton.boneInverses[i]).invert();
-    out[i * 3 + 0] = _bindInverse.elements[12];
-    out[i * 3 + 1] = _bindInverse.elements[13];
-    out[i * 3 + 2] = _bindInverse.elements[14];
-  }
-  return out;
-}
 /**
  * Normalizes a skinned geometry so all enemy types and LODs share the exact
  * same vertex attribute layout required by THREE.BatchedMesh:
@@ -166,17 +142,16 @@ function prepareLodGeometry(
 ): THREE.BufferGeometry {
   const geo = sourceMesh.geometry.clone();
 
-  // Bake bindMatrix into vertices and normals so the shader needs no per-type bindMatrix
-  const bindMat = sourceMesh.bindMatrix;
+  // Copy original position and normal directly — the shader applies LBS
+  // using bone.matrixWorld * boneInverse (baked as quat + translation).
   const posAttr = geo.getAttribute("position") as THREE.BufferAttribute;
   const vertCount = posAttr.count;
 
   const posArr = new Float32Array(vertCount * 3);
   for (let i = 0; i < vertCount; i++) {
-    _tempPos.fromBufferAttribute(posAttr, i).applyMatrix4(bindMat);
-    posArr[i * 3 + 0] = _tempPos.x;
-    posArr[i * 3 + 1] = _tempPos.y;
-    posArr[i * 3 + 2] = _tempPos.z;
+    posArr[i * 3 + 0] = posAttr.getX(i);
+    posArr[i * 3 + 1] = posAttr.getY(i);
+    posArr[i * 3 + 2] = posAttr.getZ(i);
   }
 
   let normAttr = geo.getAttribute("normal") as THREE.BufferAttribute | undefined;
@@ -184,13 +159,11 @@ function prepareLodGeometry(
     geo.computeVertexNormals();
     normAttr = geo.getAttribute("normal") as THREE.BufferAttribute;
   }
-  _normalMat.getNormalMatrix(bindMat);
   const normArr = new Float32Array(vertCount * 3);
   for (let i = 0; i < vertCount; i++) {
-    _tempPos.fromBufferAttribute(normAttr, i).applyMatrix3(_normalMat).normalize();
-    normArr[i * 3 + 0] = _tempPos.x;
-    normArr[i * 3 + 1] = _tempPos.y;
-    normArr[i * 3 + 2] = _tempPos.z;
+    normArr[i * 3 + 0] = normAttr.getX(i);
+    normArr[i * 3 + 1] = normAttr.getY(i);
+    normArr[i * 3 + 2] = normAttr.getZ(i);
   }
 
   const uvAttr = geo.getAttribute("uv") as THREE.BufferAttribute | undefined;
@@ -303,7 +276,6 @@ export function bakeCombinedEnemyAnimations(
     worldScale: number;
     footOffset: number;
     bonesAmount: number;
-    bindWorldPositions: Float32Array;
     lodGeometries: [
       THREE.BufferGeometry,
       THREE.BufferGeometry,
@@ -383,8 +355,11 @@ export function bakeCombinedEnemyAnimations(
     const worldScale = sourceHeight > 1e-5 ? def.targetHeight / sourceHeight : 1;
     const footOffset = -minY * worldScale;
 
-    const bindWorldPositions = computeBindWorldPositions(skeleton);
-    const glbClips = (gltf.animations ?? []).map(stripScaleTracks);
+    // Keep scale tracks: the rigs are exported under a 0.01-scaled armature,
+    // and the clips compensate that scale. Stripping them leaves every
+    // skinning matrix at 0.01 scale, which the quaternion skinning path
+    // (rotation + translation only) cannot represent, exploding the mesh.
+    const glbClips = gltf.animations ?? [];
 
     const rigClips: TempClipEntry[] = [];
     for (let s = 0; s < ANIM_STATES.length; s++) {
@@ -425,7 +400,6 @@ export function bakeCombinedEnemyAnimations(
       worldScale,
       footOffset,
       bonesAmount,
-      bindWorldPositions,
       lodGeometries: [lod0Geo, lod1Geo, lod2Geo],
       clips: rigClips,
     });
@@ -492,41 +466,11 @@ export function bakeCombinedEnemyAnimations(
   boneTexture.flipY = false;
   boneTexture.needsUpdate = true;
 
-  // Pack bind-pose world positions into one row per enemy type
-  const enemyCount = Math.max(1, tempRigs.length);
-  const bindPoseData = new Float32Array(maxBones * enemyCount * 4);
-  for (let r = 0; r < tempRigs.length; r++) {
-    const tr = tempRigs[r];
-    const rowBase = r * maxBones * 4;
-    for (let b = 0; b < tr.bonesAmount; b++) {
-      const dst = rowBase + b * 4;
-      bindPoseData[dst + 0] = tr.bindWorldPositions[b * 3 + 0];
-      bindPoseData[dst + 1] = tr.bindWorldPositions[b * 3 + 1];
-      bindPoseData[dst + 2] = tr.bindWorldPositions[b * 3 + 2];
-      bindPoseData[dst + 3] = 1.0;
-    }
-  }
-
-  const bindPoseTexture = new THREE.DataTexture(
-    bindPoseData,
-    maxBones,
-    enemyCount,
-    THREE.RGBAFormat,
-    THREE.FloatType,
-  );
-  bindPoseTexture.name = "combinedBindPoseTexture";
-  bindPoseTexture.minFilter = THREE.NearestFilter;
-  bindPoseTexture.magFilter = THREE.NearestFilter;
-  bindPoseTexture.generateMipmaps = false;
-  bindPoseTexture.flipY = false;
-  bindPoseTexture.needsUpdate = true;
-
   let disposed = false;
   const dispose = (): void => {
     if (disposed) return;
     disposed = true;
     boneTexture.dispose();
-    bindPoseTexture.dispose();
     for (let r = 0; r < rigs.length; r++) {
       const geos = rigs[r].lodGeometries;
       for (let g = 0; g < geos.length; g++) {
@@ -537,7 +481,6 @@ export function bakeCombinedEnemyAnimations(
 
   return {
     boneTexture,
-    bindPoseTexture,
     rigs,
     rigsById,
     maxBones,

@@ -90,7 +90,6 @@ export class SkinnedBatchedMeshLod extends THREE.BatchedMesh {
     const material = new BatchedSkinnedMaterial({
       map: enemiesDiffuseArray,
       boneTexture: baked.boneTexture,
-      bindPoseTexture: baked.bindPoseTexture,
       instanceDataTexture,
       instanceDataTexWidth: INSTANCE_DATA_TEX_WIDTH,
       roughness: 0.78,
