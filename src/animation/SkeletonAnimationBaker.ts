@@ -37,6 +37,10 @@ export interface BakedEnemyRig {
 export interface CombinedBakedAnimations {
   /** Shared RGBA32F texture: width = maxBones * 2, height = totalFramesAllTypes */
   boneTexture: THREE.DataTexture;
+  /** Backing store of `boneTexture`, including the reserved dynamic row tail. */
+  boneData: Float32Array;
+  /** Rows reserved above the static frames for CPU-built crossfade poses. */
+  dynamicRowCount: number;
   /**
    * Per-frame bone-local TRS rows, CPU only. Uses the exact same row layout as
    * `boneTexture`, so a frame index addresses both arrays. Crossfades blend
@@ -171,7 +175,7 @@ type BoneInfluenceCount = 1 | 2 | 4;
  * Keeps the first LODs fully smooth and progressively reduces the number of
  * bone influences for more distant ones. Works for any LOD count.
  */
-function getLodInfluenceCount(lodIndex: number): BoneInfluenceCount {
+export function getLodInfluenceCount(lodIndex: number): BoneInfluenceCount {
   if (lodIndex === 0) return 4;
   if (lodIndex === 1) return 2;
   return 1;
@@ -465,6 +469,7 @@ export function bakeCombinedEnemyAnimations(
   enemyDefs: readonly EnemyDef[],
   enemyGlbs: Map<EnemyId, GLTF>,
   fps: number,
+  dynamicRowCount = 0,
 ): CombinedBakedAnimations {
   interface TempClipEntry {
     state: EnemyAnimState;
@@ -667,7 +672,8 @@ export function bakeCombinedEnemyAnimations(
   }
   // Pack all baked clip rows into one combined RGBA32F boneTexture
   const boneTexWidth = maxBones * 2;
-  const combinedBoneData = new Float32Array(boneTexWidth * totalFrames * 4);
+  const boneTexRows = totalFrames + Math.max(0, dynamicRowCount);
+  const combinedBoneData = new Float32Array(boneTexWidth * boneTexRows * 4);
   const combinedLocalData = new Float32Array(boneTexWidth * totalFrames * 4);
   const rigs: BakedEnemyRig[] = [];
   const rigsById = new Map<EnemyId, BakedEnemyRig>();
@@ -726,7 +732,7 @@ export function bakeCombinedEnemyAnimations(
   const boneTexture = new THREE.DataTexture(
     combinedBoneData,
     boneTexWidth,
-    Math.max(1, totalFrames),
+    Math.max(1, boneTexRows),
     THREE.RGBAFormat,
     THREE.FloatType,
   );
@@ -752,6 +758,8 @@ export function bakeCombinedEnemyAnimations(
 
   return {
     boneTexture,
+    boneData: combinedBoneData,
+    dynamicRowCount: Math.max(0, dynamicRowCount),
     localBoneData: combinedLocalData,
     boneTexWidth,
     rigs,

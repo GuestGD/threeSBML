@@ -16,13 +16,14 @@ import type {
  * dynamic bone texture. Bone lengths therefore stay intact during a fade.
  */
 export class BonePoseBlender {
-  /** Dynamic skinning-matrix texture sampled by the shader. */
+  /** Shared skinning-matrix texture sampled by the shader. */
   public readonly texture: THREE.DataTexture;
   /** Number of pose rows this blender can hold at once. */
   public readonly rowCount: number;
   /**
-   * Row index of the first dynamic row in the unified row space: the shader
-   * samples `row - firstDynamicRow` from `texture` for these rows.
+   * Row index of the first dynamic row inside the shared bone texture. Reads
+   * and writes use this unified row space, so the shader needs no branching
+   * to pick between the static and the crossfade rows.
    */
   public readonly firstDynamicRow: number;
 
@@ -38,33 +39,26 @@ export class BonePoseBlender {
   constructor(baked: CombinedBakedAnimations, rowCount: number) {
     this.rowCount = Math.max(1, rowCount);
     this.texWidth = baked.boneTexWidth;
+    // The dynamic pool lives immediately after the static frames in the same
+    // texture, so the shader samples a single sampler with a plain row index.
     this.firstDynamicRow = Math.max(1, baked.totalFrames);
     this.localData = baked.localBoneData;
     this.maxBones = Math.max(1, baked.maxBones);
 
-    this.data = new Float32Array(this.texWidth * this.rowCount * 4);
+    this.data = baked.boneData;
+    this.texture = baked.boneTexture;
+
     this.worldQ = new Float32Array(this.maxBones * 4);
     this.worldT = new Float32Array(this.maxBones * 3);
     this.worldS = new Float32Array(this.maxBones);
-
-    this.texture = new THREE.DataTexture(
-      this.data,
-      this.texWidth,
-      this.rowCount,
-      THREE.RGBAFormat,
-      THREE.FloatType,
-    );
-    this.texture.name = "dynamicBonePoseTexture";
-    this.texture.minFilter = THREE.NearestFilter;
-    this.texture.magFilter = THREE.NearestFilter;
-    this.texture.generateMipmaps = false;
-    this.texture.flipY = false;
-    this.texture.needsUpdate = true;
   }
 
   /** Resets the row allocator. Call once before updating all enemies. */
   public beginFrame(): void {
     this.nextRow = 0;
+    // Drop the previous frame's upload ranges so they cannot pile up (the
+    // texture keeps stale ranges whenever a frame uploads no new row).
+    this.texture.clearUpdateRanges();
   }
 
   /**
@@ -93,7 +87,7 @@ export class BonePoseBlender {
     const bindT = rig.boneInversePositions;
     const prevBase = prevFrame * width * 4;
     const currBase = currFrame * width * 4;
-    const dstBase = row * width * 4;
+    const dstBase = (this.firstDynamicRow + row) * width * 4;
     const dst = this.data;
     const worldQ = this.worldQ;
     const worldT = this.worldT;
@@ -238,11 +232,13 @@ export class BonePoseBlender {
       dst[out + 7] = 1.0;
     }
 
+    // Upload only the freshly written row instead of the whole bone texture.
+    this.texture.addUpdateRange(dstBase, width * 4);
     this.texture.needsUpdate = true;
     return this.firstDynamicRow + row;
   }
 
   public dispose(): void {
-    this.texture.dispose();
+    // The texture is owned by the baked animations and disposed with them.
   }
 }

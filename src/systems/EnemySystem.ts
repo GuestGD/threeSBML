@@ -1,9 +1,6 @@
 import * as THREE from "three";
 import { DEMO_CONFIG, type EnemyAnimState } from "../config/demoConfig";
-import type {
-  BakedClipInfo,
-  CombinedBakedAnimations,
-} from "../animation/SkeletonAnimationBaker";
+import type { CombinedBakedAnimations } from "../animation/SkeletonAnimationBaker";
 import type { SkinnedBatchedMeshLod } from "../meshes/SkinnedBatchedMeshLod";
 import type { AudioPoolManager } from "../audio/AudioPoolManager";
 
@@ -32,8 +29,8 @@ export class EnemySystem {
   private readonly prevState: Uint8Array;
   private readonly animProgress: Float32Array;
   private readonly prevAnimProgress: Float32Array;
-  private readonly prevFrame: Uint32Array;
-  private readonly currFrame: Uint32Array;
+  /** Simulation time (seconds) at which the current clip started. */
+  private readonly startTime: Float32Array;
   private readonly isTransitioning: Uint8Array;
   private readonly transitionProgress: Float32Array;
   private readonly attackCooldown: Float32Array;
@@ -54,8 +51,7 @@ export class EnemySystem {
     this.prevState = new Uint8Array(count);
     this.animProgress = new Float32Array(count);
     this.prevAnimProgress = new Float32Array(count);
-    this.prevFrame = new Uint32Array(count);
-    this.currFrame = new Uint32Array(count);
+    this.startTime = new Float32Array(count);
     this.isTransitioning = new Uint8Array(count);
     this.transitionProgress = new Float32Array(count);
     this.attackCooldown = new Float32Array(count);
@@ -73,7 +69,8 @@ export class EnemySystem {
       this.stopRangeSq[t] = stop * stop;
     }
 
-    // Desynchronize initial dance phase deterministically across instances
+    // Desynchronize the initial dance phase deterministically. The negative
+    // start time makes the GPU-computed progress equal this phase at t = 0.
     for (let i = 0; i < count; i++) {
       this.state[i] = STATE_DANCE;
       this.prevState[i] = STATE_DANCE;
@@ -81,14 +78,18 @@ export class EnemySystem {
       this.animProgress[i] = phase;
       this.prevAnimProgress[i] = phase;
 
-      const rig = this.baked.rigs[this.mesh.enemyType[i]];
-      const clip = rig.clips.dance;
-      const frame =
-        clip.frameOffset +
-        Math.floor(phase * Math.max(0, clip.frameCount - 1));
-      this.prevFrame[i] = frame;
-      this.currFrame[i] = frame;
-      this.mesh.writeInstanceAnim(i, frame, frame, 1.0);
+      const typeIdx = this.mesh.enemyType[i];
+      const clip = this.baked.rigs[typeIdx].clips.dance;
+      const startedAt = -phase * Math.max(clip.duration, 1e-5);
+      this.startTime[i] = startedAt;
+
+      this.mesh.writeInstanceAnim(
+        i,
+        -1,
+        startedAt,
+        typeIdx * 3 + STATE_DANCE,
+        this.mesh.texLayer[i],
+      );
       this.mesh.posY[i] = this.terrainHeight(
         this.mesh.posX[i],
         this.mesh.posZ[i],
@@ -107,11 +108,13 @@ export class EnemySystem {
     const deaggroSq = aiCfg.deaggroRadius * aiCfg.deaggroRadius;
     const crossfadeDur = Math.max(0.01, DEMO_CONFIG.animation.crossfadeDuration);
     const turnStep = aiCfg.turnSpeed * safeDt;
+    const elapsed = this.mesh.elapsed;
 
     const posX = this.mesh.posX;
     const posZ = this.mesh.posZ;
     const rotY = this.mesh.rotY;
     const enemyType = this.mesh.enemyType;
+    const texLayer = this.mesh.texLayer;
     const currentLod = this.mesh.currentLod;
     const rigs = this.baked.rigs;
 
@@ -140,10 +143,7 @@ export class EnemySystem {
       } else if (curState === STATE_CHASE) {
         if (distSq > deaggroSq) {
           nextState = STATE_DANCE;
-        } else if (
-          distSq <= attackRangeSq &&
-          this.attackCooldown[i] <= 0
-        ) {
+        } else if (distSq <= attackRangeSq && this.attackCooldown[i] <= 0) {
           nextState = STATE_ATTACK;
         } else {
           // Rotate and run toward player until inside this type's own attack
@@ -157,10 +157,8 @@ export class EnemySystem {
 
           if (distSq > stopRangeSq) {
             const invDist = 1 / Math.sqrt(distSq);
-            const nextX =
-              posX[i] + dx * invDist * aiCfg.chaseSpeed * safeDt;
-            const nextZ =
-              posZ[i] + dz * invDist * aiCfg.chaseSpeed * safeDt;
+            const nextX = posX[i] + dx * invDist * aiCfg.chaseSpeed * safeDt;
+            const nextZ = posZ[i] + dz * invDist * aiCfg.chaseSpeed * safeDt;
             posX[i] = nextX;
             posZ[i] = nextZ;
             // Follow the precomputed ground LUT so crowds can walk over the
@@ -191,8 +189,8 @@ export class EnemySystem {
           if (distSq > deaggroSq) {
             nextState = STATE_DANCE;
           } else if (distSq <= attackRangeSq) {
-            // Still in range: chain another attack instead of falling back
-            // to chase/dance, which made enemies run around between hits.
+            // Still in range: chain another attack instead of falling back to
+            // chase/dance, which made enemies run around between hits.
             restartAttack = true;
           } else {
             nextState = STATE_CHASE;
@@ -200,15 +198,15 @@ export class EnemySystem {
         }
       }
 
-      if (nextState !== curState || restartAttack) {
-        // Remember the outgoing clip and the exact frame it was interrupted
-        // at, so the crossfade starts from the current pose instead of
-        // waiting for that clip to finish.
+      const changed = nextState !== curState || restartAttack;
+      if (changed) {
+        // Remember the outgoing clip progress so the crossfade starts from the
+        // current pose, and restart the new clip from t = 0.
         this.prevState[i] = curState;
         this.prevAnimProgress[i] = this.animProgress[i];
-        this.prevFrame[i] = this.currFrame[i];
         this.state[i] = nextState;
         this.animProgress[i] = 0;
+        this.startTime[i] = elapsed;
         this.isTransitioning[i] = 1;
         this.transitionProgress[i] = 0;
         if (nextState === STATE_ATTACK) {
@@ -216,10 +214,9 @@ export class EnemySystem {
         }
       }
 
-      // Advance active clip progress
+      // Advance the active clip progress (used by the AI/sound logic).
       const rig = rigs[typeIdx];
-      const clip: BakedClipInfo = rig.clips[STATE_NAMES[this.state[i]]];
-
+      const clip = rig.clips[STATE_NAMES[this.state[i]]];
       if (clip.duration > 0) {
         this.animProgress[i] += safeDt / clip.duration;
       }
@@ -229,18 +226,13 @@ export class EnemySystem {
         this.animProgress[i] = 1;
       }
 
-      const frame =
-        clip.frameOffset +
-        Math.floor(this.animProgress[i] * Math.max(0, clip.frameCount - 1));
-      this.currFrame[i] = frame;
+      let needWrite = changed;
+      let dynamicRow = -1;
 
-      let prevFrame = this.prevFrame[i];
-      let currFrame = frame;
-      let weight = 1.0;
       if (this.isTransitioning[i] === 1) {
-        // Keep the outgoing clip playing during the crossfade. On the first
-        // tick it starts from the exact interrupted frame; afterwards it
-        // advances normally while blending into the new clip.
+        needWrite = true;
+
+        // Keep the outgoing clip playing during the crossfade.
         if (this.transitionProgress[i] > 0) {
           const prevClip = rig.clips[STATE_NAMES[this.prevState[i]]];
           if (prevClip.duration > 0) {
@@ -251,12 +243,6 @@ export class EnemySystem {
           } else if (this.prevAnimProgress[i] > 1) {
             this.prevAnimProgress[i] = 1;
           }
-          this.prevFrame[i] =
-            prevClip.frameOffset +
-            Math.floor(
-              this.prevAnimProgress[i] * Math.max(0, prevClip.frameCount - 1),
-            );
-          prevFrame = this.prevFrame[i];
         }
 
         this.transitionProgress[i] += safeDt / crossfadeDur;
@@ -265,26 +251,40 @@ export class EnemySystem {
           this.isTransitioning[i] = 0;
         }
 
-        if (this.transitionProgress[i] < 1) {
-          if (currentLod[i] === 0) {
-            // Blend in local bone space, then feed the rebuilt skinning
-            // matrices to this instance. Blending world-space matrices
-            // instead stretches bone chains and creates spaghetti vertices.
-            const dynamicRow = this.mesh.poseBlender.blendInstance(
-              rig,
-              prevFrame,
-              frame,
-              this.transitionProgress[i],
+        // Blend only for the near level; distant levels hard-cut on the GPU.
+        if (this.transitionProgress[i] < 1 && currentLod[i] === 0) {
+          const inFrame =
+            clip.frameOffset +
+            Math.floor(this.animProgress[i] * Math.max(0, clip.frameCount - 1));
+          const prevClip = rig.clips[STATE_NAMES[this.prevState[i]]];
+          const outFrame =
+            prevClip.frameOffset +
+            Math.floor(
+              this.prevAnimProgress[i] * Math.max(0, prevClip.frameCount - 1),
             );
-            if (dynamicRow >= 0) {
-              prevFrame = dynamicRow;
-              currFrame = dynamicRow;
-            }
+          const row = this.mesh.poseBlender.blendInstance(
+            rig,
+            outFrame,
+            inFrame,
+            this.transitionProgress[i],
+          );
+          if (row >= 0) {
+            dynamicRow = row;
           }
         }
       }
 
-      this.mesh.writeInstanceAnim(i, prevFrame, currFrame, weight);
+      // Only touch the instance texture on state changes or crossfade frames;
+      // steady-state animation runs fully on the GPU from `startTime`.
+      if (needWrite) {
+        this.mesh.writeInstanceAnim(
+          i,
+          dynamicRow,
+          this.startTime[i],
+          typeIdx * 3 + this.state[i],
+          texLayer[i],
+        );
+      }
     }
   }
 }

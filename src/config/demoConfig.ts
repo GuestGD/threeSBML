@@ -114,6 +114,11 @@ export const DEMO_CONFIG = {
   animation: {
     bakeFps: 30,
     crossfadeDuration: 0.18,
+    /**
+     * Extra rows reserved above the static baked frames inside the shared
+     * bone texture. Used by the CPU pose blender for near-LOD crossfades.
+     */
+    dynamicPoseRows: 96,
   },
   grid: {
     /** Distance between neighboring enemies in meters */

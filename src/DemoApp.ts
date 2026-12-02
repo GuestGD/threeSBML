@@ -134,6 +134,7 @@ export class DemoApp {
         ENEMY_DEFS,
         assets.enemyGlbs,
         DEMO_CONFIG.animation.bakeFps,
+        DEMO_CONFIG.animation.dynamicPoseRows,
       );
 
       const batchedMesh = new SkinnedBatchedMeshLod(
@@ -182,6 +183,9 @@ export class DemoApp {
       // Warm up shaders before entering the render loop
       batchedMesh.updateLodAndSync(sceneHandle.camera.position);
       this.renderer.compile(sceneHandle.scene, sceneHandle.camera);
+      // Upload the static bone rows and initial instance data once, so the
+      // per-frame partial uploads that follow never leave untouched data stale.
+      batchedMesh.primeRender(this.renderer);
 
       this.session = {
         sceneHandle,
@@ -236,6 +240,7 @@ export class DemoApp {
       }
 
       playerController.update(dt);
+      batchedMesh.advanceTime(dt);
       enemySystem.update(dt, sceneHandle.camera.position);
       batchedMesh.updateLodAndSync(sceneHandle.camera.position);
       audioPool.update(dt);

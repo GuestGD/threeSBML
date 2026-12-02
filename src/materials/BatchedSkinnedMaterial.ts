@@ -2,79 +2,85 @@ import * as THREE from "three";
 
 export interface BatchedSkinnedMaterialOptions
   extends THREE.MeshStandardMaterialParameters {
+  /** Shared RGBA32F bone texture (static frames + dynamic crossfade rows). */
   boneTexture: THREE.DataTexture;
-  /** Small texture with per-instance crossfaded poses built on the CPU. */
-  dynamicBoneTexture: THREE.DataTexture;
-  /** Number of rows in `boneTexture`; rows above it belong to the dynamic one. */
-  staticBoneRows: number;
+  /** Per-instance animation descriptor texture (one RGBA texel per instance). */
   instanceDataTexture: THREE.DataTexture;
+  /** Width of `instanceDataTexture` in texels. */
   instanceDataTexWidth: number;
+  /** Number of bone influences baked into the assigned LOD geometry. */
+  influenceCount: 1 | 2 | 4;
+  /** Near tier only: allow sampling rows from the CPU crossfade pool. */
+  useDynamicPose: boolean;
+  /** Number of enemy types (sizes the clip-descriptor array). */
+  typeCount: number;
+  /** Number of animation states per type (dance / chase / attack). */
+  stateCount: number;
+  /** Shared `uTime` uniform, advanced once per frame by the mesh. */
+  timeUniform: { value: number };
+  /** Shared clip-descriptor uniform: (frameOffset, lastFrame, duration, loop). */
+  clipDescUniform: { value: Float32Array };
 }
 
+/**
+ * Skinned, per-instance-animated material for THREE.BatchedMesh.
+ *
+ * Specialized at compile time per LOD tier: the number of bone influences is
+ * baked into the shader (`SKIN_INFLUENCES`) and the near tier additionally
+ * samples the CPU crossfade pose pool (`USE_DYNAMIC_POSE`). The animation frame
+ * is resolved on the GPU from the shared `uTime` uniform, so the CPU only
+ * writes per-instance data when an enemy changes state.
+ */
 export class BatchedSkinnedMaterial extends THREE.MeshStandardMaterial {
-  public boneTexture: THREE.DataTexture;
-  public dynamicBoneTexture: THREE.DataTexture;
-  public staticBoneRows: number;
-  public instanceDataTexture: THREE.DataTexture;
-  public instanceDataTexWidth: number;
+  private readonly _boneUniform: { value: THREE.DataTexture };
+  private readonly _instanceUniform: { value: THREE.DataTexture };
+  private readonly _instanceWidthUniform: { value: number };
+  private readonly _timeUniform: { value: number };
+  private readonly _clipDescUniform: { value: Float32Array };
 
   constructor(options: BatchedSkinnedMaterialOptions) {
     const {
       boneTexture,
-      dynamicBoneTexture,
-      staticBoneRows,
       instanceDataTexture,
       instanceDataTexWidth,
+      influenceCount,
+      useDynamicPose,
+      typeCount,
+      stateCount,
+      timeUniform,
+      clipDescUniform,
       ...standardOptions
     } = options;
 
     super(standardOptions);
 
-    this.boneTexture = boneTexture;
-    this.dynamicBoneTexture = dynamicBoneTexture;
-    this.staticBoneRows = staticBoneRows;
-    this.instanceDataTexture = instanceDataTexture;
-    this.instanceDataTexWidth = instanceDataTexWidth;
+    this._boneUniform = { value: boneTexture };
+    this._instanceUniform = { value: instanceDataTexture };
+    this._instanceWidthUniform = { value: instanceDataTexWidth };
+    this._timeUniform = timeUniform;
+    this._clipDescUniform = clipDescUniform;
 
     this.defines = this.defines ?? {};
     this.defines.USE_MAP_ARRAY = 1;
+    this.defines.SKIN_INFLUENCES = influenceCount;
+    this.defines.CLIP_DESC_COUNT = Math.max(1, typeCount * stateCount);
+    if (useDynamicPose) this.defines.USE_DYNAMIC_POSE = 1;
 
-    this.customProgramCacheKey = () => "batched_skinned_array_std_v2";
+    this.customProgramCacheKey = () =>
+      `batched_skinned_${useDynamicPose ? "dyn" : "static"}_${influenceCount}`;
     this._patchMaterial();
-  }
-
-  public setInstanceDataTexture(
-    texture: THREE.DataTexture,
-    width: number,
-  ): void {
-    this.instanceDataTexture = texture;
-    this.instanceDataTexWidth = width;
-  }
-
-  public setDynamicBoneTexture(
-    texture: THREE.DataTexture,
-    staticBoneRows: number,
-  ): void {
-    this.dynamicBoneTexture = texture;
-    this.staticBoneRows = staticBoneRows;
   }
 
   private _patchMaterial(): void {
     this.onBeforeCompile = (shader) => {
-      shader.uniforms.boneTexture = { value: this.boneTexture };
-      shader.uniforms.dynamicBoneTexture = {
-        value: this.dynamicBoneTexture,
-      };
-      shader.uniforms.staticBoneRows = { value: this.staticBoneRows };
-      shader.uniforms.instanceDataTexture = {
-        value: this.instanceDataTexture,
-      };
-      shader.uniforms.instanceDataTexWidth = {
-        value: this.instanceDataTexWidth,
-      };
+      shader.uniforms.boneTexture = this._boneUniform;
+      shader.uniforms.instanceDataTexture = this._instanceUniform;
+      shader.uniforms.instanceDataTexWidth = this._instanceWidthUniform;
+      shader.uniforms.uTime = this._timeUniform;
+      shader.uniforms.uClipDesc = this._clipDescUniform;
 
       // -----------------------------------------------------------------
-      // VERTEX SHADER: attributes, textures & NLERP skinning helpers
+      // VERTEX SHADER: attributes, uniforms & quaternion skinning helpers
       // -----------------------------------------------------------------
       shader.vertexShader = shader.vertexShader.replace(
         "#include <batching_pars_vertex>",
@@ -84,127 +90,89 @@ attribute vec4 skinIndex;
 attribute vec4 skinWeight;
 
 uniform highp sampler2D boneTexture;
-uniform highp sampler2D dynamicBoneTexture;
-uniform float staticBoneRows;
 uniform highp sampler2D instanceDataTexture;
 uniform float instanceDataTexWidth;
+uniform float uTime;
+uniform vec4 uClipDesc[CLIP_DESC_COUNT];
 
 varying float vMapLayer;
-
-vec4 g_boneQ[4];
-vec3 g_boneT[4];
-
-vec4 fetchBoneTexel(int x, int row) {
-  // Rows above the static bone texture belong to the CPU-built crossfade
-  // poses, addressed with a unified row index.
-  if (float(row) >= staticBoneRows) {
-    return texelFetch(
-      dynamicBoneTexture,
-      ivec2(x, row - int(staticBoneRows + 0.5)),
-      0
-    );
-  }
-  return texelFetch(boneTexture, ivec2(x, row), 0);
-}
 
 vec3 rotateByQuat(vec4 q, vec3 v) {
   return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
 }
 
-void getBlendedBoneTransform(
-  int boneIndex,
-  int prevY,
-  int currY,
-  float w,
-  out vec4 outQ,
-  out vec3 outT
-) {
-  int xQ = boneIndex * 2;
-  int xT = xQ + 1;
-
-  if (w >= 0.9999) {
-    outQ = fetchBoneTexel(xQ, currY);
-    outT = fetchBoneTexel(xT, currY).xyz;
-    return;
-  }
-  if (w <= 0.0001) {
-    outQ = fetchBoneTexel(xQ, prevY);
-    outT = fetchBoneTexel(xT, prevY).xyz;
-    return;
-  }
-
-  vec4 qA = fetchBoneTexel(xQ, prevY);
-  vec3 tA = fetchBoneTexel(xT, prevY).xyz;
-
-  vec4 qB = fetchBoneTexel(xQ, currY);
-  vec3 tB = fetchBoneTexel(xT, currY).xyz;
-
-  // Shortest path for NLERP
-  if (dot(qA, qB) < 0.0) {
-    qB = -qB;
-  }
-
-  outQ = normalize(mix(qA, qB, w));
-  outT = mix(tA, tB, w);
+void fetchBone(int boneIndex, int row, out vec4 q, out vec3 t) {
+  int xq = boneIndex * 2;
+  q = texelFetch(boneTexture, ivec2(xq, row), 0);
+  t = texelFetch(boneTexture, ivec2(xq + 1, row), 0).xyz;
 }
 `,
       );
 
-// Fetch per-instance data via BatchedMesh's getIndirectIndex(gl_DrawID)
-// and compute bone transforms + skinned normal once per vertex.
+      // Cache the instance id once per vertex (three's chunk fetches it again).
+      shader.vertexShader = shader.vertexShader.replace(
+        "#include <batching_vertex>",
+        `#ifdef USE_BATCHING
+  int g_instId = int(getIndirectIndex(gl_DrawID) + 0.5);
+  mat4 batchingMatrix = getBatchingMatrix(float(g_instId));
+#endif`,
+      );
+
+      // Resolve the per-instance frame on the GPU and skin the normal + the
+      // position in a single unrolled, branch-free pass.
       shader.vertexShader = shader.vertexShader.replace(
         "#include <beginnormal_vertex>",
         `#include <beginnormal_vertex>
 
 #ifdef USE_BATCHING
-  int bInstId = int(getIndirectIndex(gl_DrawID));
-  int instTexW = int(instanceDataTexWidth);
-  int baseTexel = bInstId * 2;
-  vec4 instAnim = texelFetch(
+  int instW = int(instanceDataTexWidth);
+  vec4 g_inst = texelFetch(
     instanceDataTexture,
-    ivec2(baseTexel % instTexW, baseTexel / instTexW),
-    0
-  );
-  vec4 instMeta = texelFetch(
-    instanceDataTexture,
-    ivec2((baseTexel + 1) % instTexW, (baseTexel + 1) / instTexW),
+    ivec2(g_instId % instW, g_instId / instW),
     0
   );
 
-  int prevY = int(instAnim.x + 0.5);
-  int currY = int(instAnim.y + 0.5);
-  float blendW = instAnim.z;
-  vMapLayer = instMeta.x;
+  // inst = (dynamicRow, startTime, descriptorIndex, texLayer)
+  vec4 g_desc = uClipDesc[int(g_inst.z + 0.5)];
+  // Clamp the elapsed time: uTime - startTime can dip below zero by one ULP
+  // right after a state change, which would otherwise yield a negative frame.
+  float g_prog = max(0.0, uTime - g_inst.y) / max(g_desc.z, 1e-5);
+  g_prog = mix(clamp(g_prog, 0.0, 1.0), fract(g_prog), g_desc.w);
+  int g_frame = int(g_desc.x + 0.5) + int(floor(g_prog * g_desc.y));
 
+  #ifdef USE_DYNAMIC_POSE
+    // Compare in float space: int(-1.0 + 0.5) truncates to 0, which would
+    // freeze every instance on row 0 while dynamicRow is -1.
+    int g_row = g_inst.x >= -0.5 ? int(g_inst.x + 0.5) : g_frame;
+  #else
+    int g_row = g_frame;
+  #endif
+
+  vMapLayer = g_inst.w;
+
+  vec4 gq;
+  vec3 gt;
   vec3 skinnedNormal = vec3(0.0);
-  if (skinWeight.x > 0.0001) {
-    getBlendedBoneTransform(
-      int(skinIndex.x + 0.5), prevY, currY, blendW,
-      g_boneQ[0], g_boneT[0]
-    );
-    skinnedNormal += rotateByQuat(g_boneQ[0], objectNormal) * skinWeight.x;
-  }
-  if (skinWeight.y > 0.0001) {
-    getBlendedBoneTransform(
-      int(skinIndex.y + 0.5), prevY, currY, blendW,
-      g_boneQ[1], g_boneT[1]
-    );
-    skinnedNormal += rotateByQuat(g_boneQ[1], objectNormal) * skinWeight.y;
-  }
-  if (skinWeight.z > 0.0001) {
-    getBlendedBoneTransform(
-      int(skinIndex.z + 0.5), prevY, currY, blendW,
-      g_boneQ[2], g_boneT[2]
-    );
-    skinnedNormal += rotateByQuat(g_boneQ[2], objectNormal) * skinWeight.z;
-  }
-  if (skinWeight.w > 0.0001) {
-    getBlendedBoneTransform(
-      int(skinIndex.w + 0.5), prevY, currY, blendW,
-      g_boneQ[3], g_boneT[3]
-    );
-    skinnedNormal += rotateByQuat(g_boneQ[3], objectNormal) * skinWeight.w;
-  }
+  vec3 skinnedPos = vec3(0.0);
+
+  fetchBone(int(skinIndex.x + 0.5), g_row, gq, gt);
+  skinnedNormal += rotateByQuat(gq, objectNormal) * skinWeight.x;
+  skinnedPos += (rotateByQuat(gq, position) + gt) * skinWeight.x;
+  #if SKIN_INFLUENCES >= 2
+    fetchBone(int(skinIndex.y + 0.5), g_row, gq, gt);
+    skinnedNormal += rotateByQuat(gq, objectNormal) * skinWeight.y;
+    skinnedPos += (rotateByQuat(gq, position) + gt) * skinWeight.y;
+  #endif
+  #if SKIN_INFLUENCES >= 4
+    fetchBone(int(skinIndex.z + 0.5), g_row, gq, gt);
+    skinnedNormal += rotateByQuat(gq, objectNormal) * skinWeight.z;
+    skinnedPos += (rotateByQuat(gq, position) + gt) * skinWeight.z;
+
+    fetchBone(int(skinIndex.w + 0.5), g_row, gq, gt);
+    skinnedNormal += rotateByQuat(gq, objectNormal) * skinWeight.w;
+    skinnedPos += (rotateByQuat(gq, position) + gt) * skinWeight.w;
+  #endif
+
   objectNormal = normalize(skinnedNormal);
 #else
   vMapLayer = 0.0;
@@ -212,28 +180,13 @@ void getBlendedBoneTransform(
 `,
       );
 
-      // Reuse cached g_boneQ / g_boneT for vertex positions.
+      // Reuse the position skinned in the previous block (no second fetch).
       shader.vertexShader = shader.vertexShader.replace(
         "#include <begin_vertex>",
         `#include <begin_vertex>
-
 #ifdef USE_BATCHING
-  vec3 skinnedPos = vec3(0.0);
-  if (skinWeight.x > 0.0001) {
-    skinnedPos += (rotateByQuat(g_boneQ[0], transformed) + g_boneT[0]) * skinWeight.x;
-  }
-  if (skinWeight.y > 0.0001) {
-    skinnedPos += (rotateByQuat(g_boneQ[1], transformed) + g_boneT[1]) * skinWeight.y;
-  }
-  if (skinWeight.z > 0.0001) {
-    skinnedPos += (rotateByQuat(g_boneQ[2], transformed) + g_boneT[2]) * skinWeight.z;
-  }
-  if (skinWeight.w > 0.0001) {
-    skinnedPos += (rotateByQuat(g_boneQ[3], transformed) + g_boneT[3]) * skinWeight.w;
-  }
   transformed = skinnedPos;
-#endif
-`,
+#endif`,
       );
 
       // -----------------------------------------------------------------
