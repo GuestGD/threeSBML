@@ -166,19 +166,35 @@ export class EnemySystem {
           }
         }
 
-      // --- 2. State transition logic ---
-      let nextState = curState;
-      let restartAttack = false;
+        // --- 2. State transition logic ---
+        let nextState = curState;
+        let restartAttack = false;
 
-      if (curState === STATE_DANCE) {
-        if (distSq <= aggroSq) {
-          nextState = STATE_CHASE;
-        }
-      } else if (curState === STATE_CHASE) {
-        if (distSq > deaggroSq) {
-          nextState = STATE_DANCE;
-        } else if (distSq <= attackRangeSq) {
-          nextState = STATE_ATTACK;
+        if (curState === STATE_DANCE) {
+          if (distSq <= aggroSq) {
+            nextState = STATE_CHASE;
+          }
+        } else if (curState === STATE_CHASE) {
+          if (distSq > deaggroSq) {
+            nextState = STATE_DANCE;
+          } else if (distSq <= attackRangeSq) {
+            nextState = STATE_ATTACK;
+          } else {
+            const targetYaw = Math.atan2(dx, dz);
+            const newYaw = rotateTowards(rotY[i], targetYaw, turnStep);
+            if (newYaw !== rotY[i]) {
+              rotY[i] = newYaw;
+              this.mesh.markTransformDirty(i);
+            }
+
+            const invDist = 1 / Math.sqrt(distSq);
+            const nextX = posX[i] + dx * invDist * aiCfg.chaseSpeed * safeDt;
+            const nextZ = posZ[i] + dz * invDist * aiCfg.chaseSpeed * safeDt;
+            posX[i] = nextX;
+            posZ[i] = nextZ;
+            this.mesh.posY[i] = this.terrainHeight(nextX, nextZ);
+            this.mesh.markTransformDirty(i);
+          }
         } else {
           const targetYaw = Math.atan2(dx, dz);
           const newYaw = rotateTowards(rotY[i], targetYaw, turnStep);
@@ -187,124 +203,108 @@ export class EnemySystem {
             this.mesh.markTransformDirty(i);
           }
 
-          const invDist = 1 / Math.sqrt(distSq);
-          const nextX = posX[i] + dx * invDist * aiCfg.chaseSpeed * safeDt;
-          const nextZ = posZ[i] + dz * invDist * aiCfg.chaseSpeed * safeDt;
-          posX[i] = nextX;
-          posZ[i] = nextZ;
-          this.mesh.posY[i] = this.terrainHeight(nextX, nextZ);
-          this.mesh.markTransformDirty(i);
-        }
-      } else {
-        const targetYaw = Math.atan2(dx, dz);
-        const newYaw = rotateTowards(rotY[i], targetYaw, turnStep);
-        if (newYaw !== rotY[i]) {
-          rotY[i] = newYaw;
-          this.mesh.markTransformDirty(i);
+          if (
+            this.attackSoundPlayed[i] === 0 &&
+            this.animProgress[i] >= aiCfg.attackSoundProgress
+          ) {
+            this.attackSoundPlayed[i] = 1;
+            this.audio.playAttack(rigs[typeIdx].def.id);
+          }
+
+          if (this.animProgress[i] >= 0.999) {
+            if (distSq > deaggroSq) {
+              nextState = STATE_DANCE;
+            } else if (distSq <= attackRangeSq) {
+              restartAttack = true;
+            } else {
+              nextState = STATE_CHASE;
+            }
+          }
         }
 
-        if (
-          this.attackSoundPlayed[i] === 0 &&
-          this.animProgress[i] >= aiCfg.attackSoundProgress
-        ) {
-          this.attackSoundPlayed[i] = 1;
-          this.audio.playAttack(rigs[typeIdx].def.id);
+        const changed = nextState !== curState || restartAttack;
+
+        if (changed) {
+          const outgoingProgress =
+            curState === STATE_ATTACK
+              ? this.animProgress[i]
+              : this.computeGpuAnimProgress(i, elapsed, clip);
+          this.prevState[i] = curState;
+          this.prevAnimProgress[i] = outgoingProgress;
+          this.state[i] = nextState;
+          this.animProgress[i] = 0;
+          this.startTime[i] = elapsed;
+          this.isTransitioning[i] = 1;
+          this.transitionProgress[i] = 0;
+          if (nextState === STATE_ATTACK) {
+            this.attackSoundPlayed[i] = 0;
+          }
         }
 
-        if (this.animProgress[i] >= 0.999) {
-          if (distSq > deaggroSq) {
-            nextState = STATE_DANCE;
-          } else if (distSq <= attackRangeSq) {
-            restartAttack = true;
+        let needWrite = changed;
+        let dynamicRow = -1;
+        let queuedForBlend = false;
+
+        if (this.isTransitioning[i] === 1) {
+          needWrite = true;
+
+          if (this.transitionProgress[i] > 0) {
+            const prevClip = rig.clips[STATE_NAMES[this.prevState[i]]];
+            if (prevClip.duration > 0) {
+              this.prevAnimProgress[i] += safeDt / prevClip.duration;
+            }
+            if (prevClip.loop) {
+              this.prevAnimProgress[i] %= 1;
+            } else if (this.prevAnimProgress[i] > 1) {
+              this.prevAnimProgress[i] = 1;
+            }
+          }
+
+          this.transitionProgress[i] += safeDt / crossfadeDur;
+
+          if (this.transitionProgress[i] >= 1) {
+            this.transitionProgress[i] = 1;
+            this.isTransitioning[i] = 0;
+            needWrite = true;
+          } else if (currentLod[i] !== 0) {
+            this.isTransitioning[i] = 0;
+            this.transitionProgress[i] = 1;
+            needWrite = true;
           } else {
-            nextState = STATE_CHASE;
-          }
-        }
-      }
-
-      const changed = nextState !== curState || restartAttack;
-
-      if (changed) {
-        const outgoingProgress =
-          curState === STATE_ATTACK
-            ? this.animProgress[i]
-            : this.computeGpuAnimProgress(i, elapsed, clip);
-        this.prevState[i] = curState;
-        this.prevAnimProgress[i] = outgoingProgress;
-        this.state[i] = nextState;
-        this.animProgress[i] = 0;
-        this.startTime[i] = elapsed;
-        this.isTransitioning[i] = 1;
-        this.transitionProgress[i] = 0;
-        if (nextState === STATE_ATTACK) {
-          this.attackSoundPlayed[i] = 0;
-        }
-      }
-
-      let needWrite = changed;
-      let dynamicRow = -1;
-      let queuedForBlend = false;
-
-      if (this.isTransitioning[i] === 1) {
-        needWrite = true;
-
-        if (this.transitionProgress[i] > 0) {
-          const prevClip = rig.clips[STATE_NAMES[this.prevState[i]]];
-          if (prevClip.duration > 0) {
-            this.prevAnimProgress[i] += safeDt / prevClip.duration;
-          }
-          if (prevClip.loop) {
-            this.prevAnimProgress[i] %= 1;
-          } else if (this.prevAnimProgress[i] > 1) {
-            this.prevAnimProgress[i] = 1;
+            this.blendCandidatesIdx[candidateCount] = i;
+            this.blendCandidatesDistSq[candidateCount] = distSq;
+            candidateCount++;
+            queuedForBlend = true;
           }
         }
 
-        this.transitionProgress[i] += safeDt / crossfadeDur;
-
-        if (this.transitionProgress[i] >= 1) {
-          this.transitionProgress[i] = 1;
-          this.isTransitioning[i] = 0;
-          needWrite = true;
-        } else if (currentLod[i] !== 0) {
-          this.isTransitioning[i] = 0;
-          this.transitionProgress[i] = 1;
-          needWrite = true;
-        } else {
-          this.blendCandidatesIdx[candidateCount] = i;
-          this.blendCandidatesDistSq[candidateCount] = distSq;
-          candidateCount++;
-          queuedForBlend = true;
+        if (!queuedForBlend && needWrite) {
+          this.mesh.writeInstanceAnim(
+            i,
+            dynamicRow,
+            this.startTime[i],
+            typeIdx * 3 + this.state[i],
+            texLayer[i],
+          );
         }
-      }
 
-      if (!queuedForBlend && needWrite) {
-        this.mesh.writeInstanceAnim(
+        const newAiActive = this.state[i] !== STATE_DANCE || this.isTransitioning[i] === 1;
+        const oldAiActive = this.aiActiveFlag[i] === 1;
+        if (newAiActive !== oldAiActive) {
+          this.aiActiveFlag[i] = newAiActive ? 1 : 0;
+          chunks.setAiActive(i, newAiActive ? 1 : -1);
+        }
+
+        chunks.move(
           i,
-          dynamicRow,
-          this.startTime[i],
-          typeIdx * 3 + this.state[i],
-          texLayer[i],
+          posX[i],
+          posZ[i],
+          this.aiActiveFlag[i] === 1,
+          currentLod[i] < this.mesh.bgLod,
         );
+
+        i = next;
       }
-
-      const newAiActive = this.state[i] !== STATE_DANCE || this.isTransitioning[i] === 1;
-      const oldAiActive = this.aiActiveFlag[i] === 1;
-      if (newAiActive !== oldAiActive) {
-        this.aiActiveFlag[i] = newAiActive ? 1 : 0;
-        chunks.setAiActive(i, newAiActive ? 1 : -1);
-      }
-
-      chunks.move(
-        i,
-        posX[i],
-        posZ[i],
-        this.aiActiveFlag[i] === 1,
-        currentLod[i] < this.mesh.bgLod,
-      );
-
-      i = next;
-    }
     }
 
     // --- 4. Process crossfade candidates (sorted by distance, nearest first) ---
