@@ -4,7 +4,7 @@ import type { LoadedAssets } from "../loaders/AssetLoader";
 import type { GridLayoutInfo } from "../meshes/SkinnedBatchedMeshLod";
 import {
   createHillGeometry,
-  GroundHeightfield,
+  createTerrainHeightSampler,
   type HillShape,
 } from "./Terrain";
 
@@ -78,16 +78,8 @@ export function createDemoScene(
 
   // Climbable vantage hill behind the player spawn. It shares the ground
   // textures; polygon offset avoids z-fighting where both surfaces meet.
-  const heightfield = new GroundHeightfield(
-    hill,
-    groundSize,
-    DEMO_CONFIG.grid.groundHeightResolution,
-  );
-  const hillGeo = createHillGeometry(
-    hill,
-    groundSize,
-    (x, z) => heightfield.heightAt(x, z),
-  );
+  const terrainHeight = createTerrainHeightSampler(hill);
+  const hillGeo = createHillGeometry(hill, groundSize, terrainHeight);
   const hillMat = groundMat.clone();
   hillMat.polygonOffset = true;
   hillMat.polygonOffsetFactor = -2;
@@ -124,7 +116,7 @@ export function createDemoScene(
     scene,
     camera,
     groundSize,
-    terrainHeight: (x, z) => heightfield.heightAt(x, z),
+    terrainHeight,
     resize,
     dispose,
   };

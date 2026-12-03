@@ -35,6 +35,7 @@ export class EnemySystem {
   private readonly transitionProgress: Float32Array;
   private readonly attackSoundPlayed: Uint8Array;
   private readonly attackRangeSq: Float32Array;
+  private readonly aiActiveFlag: Uint8Array;
   /** Zero-GC preallocated buffers for crossfade candidate sorting. */
   private readonly blendCandidatesIdx: Int32Array;
   private readonly blendCandidatesDistSq: Float32Array;
@@ -57,9 +58,8 @@ export class EnemySystem {
     this.isTransitioning = new Uint8Array(count);
     this.transitionProgress = new Float32Array(count);
     this.attackSoundPlayed = new Uint8Array(count);
+    this.aiActiveFlag = new Uint8Array(count);
 
-    // Per-type attack engagement distances. Ranged enemies (soldier) keep
-    // their distance, melee enemies close in.
     const typeCount = this.baked.rigs.length;
     this.attackRangeSq = new Float32Array(typeCount);
     for (let t = 0; t < typeCount; t++) {
@@ -71,8 +71,6 @@ export class EnemySystem {
     this.blendCandidatesDistSq = new Float32Array(count);
     this.blendOrder = new Int32Array(count);
 
-    // Desynchronize the initial dance phase deterministically. The negative
-    // start time makes the GPU-computed progress equal this phase at t = 0.
     for (let i = 0; i < count; i++) {
       this.state[i] = STATE_DANCE;
       this.prevState[i] = STATE_DANCE;
@@ -97,7 +95,22 @@ export class EnemySystem {
         this.mesh.posZ[i],
       );
       this.mesh.markTransformDirty(i);
+
+      this.aiActiveFlag[i] = 0;
     }
+  }
+
+  private computeGpuAnimProgress(
+    i: number,
+    elapsed: number,
+    clip: { duration: number; loop: boolean; frameCount: number; frameOffset: number },
+  ): number {
+    const raw = (elapsed - this.startTime[i]) / Math.max(clip.duration, 1e-5);
+    if (clip.loop) {
+      const frac = raw - Math.floor(raw);
+      return frac < 0 ? frac + 1 : frac;
+    }
+    return raw < 0 ? 0 : raw > 1 ? 1 : raw;
   }
 
   public update(dt: number, playerPos: THREE.Vector3): void {
@@ -124,26 +137,34 @@ export class EnemySystem {
 
     let candidateCount = 0;
 
-    for (let i = 0; i < this.count; i++) {
-      const dx = px - posX[i];
-      const dz = pz - posZ[i];
-      const distSq = dx * dx + dz * dz;
+    const chunks = this.mesh.chunks;
 
-      const curState = this.state[i];
-      const typeIdx = enemyType[i];
-      const attackRangeSq = this.attackRangeSq[typeIdx];
-      const rig = rigs[typeIdx];
-      const clip = rig.clips[STATE_NAMES[curState]];
+    for (let c = 0; c < chunks.chunkCount; c++) {
+      if (chunks.chunkHead[c] === -1) continue;
+      if (chunks.chunkAiActiveCount[c] === 0 && chunks.distSqToChunk(c, px, pz) > aggroSq) continue;
 
-      // --- 1. Advance animProgress for the CURRENT active state first ---
-      if (clip.duration > 0) {
-        this.animProgress[i] += safeDt / clip.duration;
-      }
-      if (clip.loop) {
-        this.animProgress[i] %= 1;
-      } else if (this.animProgress[i] > 1) {
-        this.animProgress[i] = 1;
-      }
+      let i = chunks.chunkHead[c];
+      while (i >= 0) {
+        const next = chunks.nextInChunk[i];
+
+        const dx = px - posX[i];
+        const dz = pz - posZ[i];
+        const distSq = dx * dx + dz * dz;
+
+        const curState = this.state[i];
+        const typeIdx = enemyType[i];
+        const attackRangeSq = this.attackRangeSq[typeIdx];
+        const rig = rigs[typeIdx];
+        const clip = rig.clips[STATE_NAMES[curState]];
+
+        if (curState === STATE_ATTACK && clip.duration > 0) {
+          this.animProgress[i] += safeDt / clip.duration;
+          if (clip.loop) {
+            this.animProgress[i] %= 1;
+          } else if (this.animProgress[i] > 1) {
+            this.animProgress[i] = 1;
+          }
+        }
 
       // --- 2. State transition logic ---
       let nextState = curState;
@@ -157,14 +178,8 @@ export class EnemySystem {
         if (distSq > deaggroSq) {
           nextState = STATE_DANCE;
         } else if (distSq <= attackRangeSq) {
-          // In range means attacking immediately. There is deliberately no
-          // cooldown gate here: a cooldown made an enemy that was still
-          // reaching its target stand still and loop the run clip until the
-          // timer expired. Attack cadence is driven by the clip length only.
           nextState = STATE_ATTACK;
         } else {
-          // Rotate and run toward player until inside this type's own attack
-          // range. Ranged types stop far away, melee types close in.
           const targetYaw = Math.atan2(dx, dz);
           const newYaw = rotateTowards(rotY[i], targetYaw, turnStep);
           if (newYaw !== rotY[i]) {
@@ -172,20 +187,15 @@ export class EnemySystem {
             this.mesh.markTransformDirty(i);
           }
 
-          // Only reached while outside the attack range, so the enemy always
-          // closes in until it can attack and never idles in the run clip.
           const invDist = 1 / Math.sqrt(distSq);
           const nextX = posX[i] + dx * invDist * aiCfg.chaseSpeed * safeDt;
           const nextZ = posZ[i] + dz * invDist * aiCfg.chaseSpeed * safeDt;
           posX[i] = nextX;
           posZ[i] = nextZ;
-          // Follow the precomputed ground LUT so crowds can walk over the
-          // hill surface without per-instance height math.
           this.mesh.posY[i] = this.terrainHeight(nextX, nextZ);
           this.mesh.markTransformDirty(i);
         }
       } else {
-        // STATE_ATTACK: face player and play sound once at hit frame
         const targetYaw = Math.atan2(dx, dz);
         const newYaw = rotateTowards(rotY[i], targetYaw, turnStep);
         if (newYaw !== rotY[i]) {
@@ -205,8 +215,6 @@ export class EnemySystem {
           if (distSq > deaggroSq) {
             nextState = STATE_DANCE;
           } else if (distSq <= attackRangeSq) {
-            // Still in range: chain another attack instead of falling back to
-            // chase/dance, which made enemies run around between hits.
             restartAttack = true;
           } else {
             nextState = STATE_CHASE;
@@ -217,8 +225,12 @@ export class EnemySystem {
       const changed = nextState !== curState || restartAttack;
 
       if (changed) {
+        const outgoingProgress =
+          curState === STATE_ATTACK
+            ? this.animProgress[i]
+            : this.computeGpuAnimProgress(i, elapsed, clip);
         this.prevState[i] = curState;
-        this.prevAnimProgress[i] = this.animProgress[i];
+        this.prevAnimProgress[i] = outgoingProgress;
         this.state[i] = nextState;
         this.animProgress[i] = 0;
         this.startTime[i] = elapsed;
@@ -253,14 +265,12 @@ export class EnemySystem {
         if (this.transitionProgress[i] >= 1) {
           this.transitionProgress[i] = 1;
           this.isTransitioning[i] = 0;
-          needWrite = true; // guarantees dynamicRow = -1 write
+          needWrite = true;
         } else if (currentLod[i] !== 0) {
-          // Left LOD0 during transition: hard-cut, no blend needed
           this.isTransitioning[i] = 0;
           this.transitionProgress[i] = 1;
-          needWrite = true; // guarantees dynamicRow = -1 write
+          needWrite = true;
         } else {
-          // Still in LOD0 and still transitioning: queue for blend
           this.blendCandidatesIdx[candidateCount] = i;
           this.blendCandidatesDistSq[candidateCount] = distSq;
           candidateCount++;
@@ -277,6 +287,24 @@ export class EnemySystem {
           texLayer[i],
         );
       }
+
+      const newAiActive = this.state[i] !== STATE_DANCE || this.isTransitioning[i] === 1;
+      const oldAiActive = this.aiActiveFlag[i] === 1;
+      if (newAiActive !== oldAiActive) {
+        this.aiActiveFlag[i] = newAiActive ? 1 : 0;
+        chunks.setAiActive(i, newAiActive ? 1 : -1);
+      }
+
+      chunks.move(
+        i,
+        posX[i],
+        posZ[i],
+        this.aiActiveFlag[i] === 1,
+        currentLod[i] < this.mesh.bgLod,
+      );
+
+      i = next;
+    }
     }
 
     // --- 4. Process crossfade candidates (sorted by distance, nearest first) ---
@@ -305,9 +333,13 @@ export class EnemySystem {
         const clip = rig.clips[STATE_NAMES[curState]];
         const prevClip = rig.clips[STATE_NAMES[this.prevState[idx]]];
 
+        const progressIn =
+          curState !== STATE_ATTACK
+            ? this.computeGpuAnimProgress(idx, elapsed, clip)
+            : this.animProgress[idx];
         const inFrame =
           clip.frameOffset +
-          Math.floor(this.animProgress[idx] * Math.max(0, clip.frameCount - 1));
+          Math.floor(progressIn * Math.max(0, clip.frameCount - 1));
         const outFrame =
           prevClip.frameOffset +
           Math.floor(

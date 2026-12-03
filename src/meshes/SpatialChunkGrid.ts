@@ -1,0 +1,138 @@
+import { DEMO_CONFIG } from "../config/demoConfig";
+
+export class SpatialChunkGrid {
+  public readonly chunkCount: number;
+  public readonly chunkSize: number;
+  public readonly chunkHead: Int32Array;
+  public readonly nextInChunk: Int32Array;
+  public readonly prevInChunk: Int32Array;
+  public readonly enemyChunk: Int32Array;
+  public readonly chunkMinX: Float32Array;
+  public readonly chunkMaxX: Float32Array;
+  public readonly chunkMinZ: Float32Array;
+  public readonly chunkMaxZ: Float32Array;
+  public readonly chunkVisible: Uint8Array;
+  public readonly chunkAiActiveCount: Uint16Array;
+  public readonly chunkCompactLodCount: Uint16Array;
+
+  private readonly cols: number;
+  private readonly halfWorld: number;
+  private readonly origin: number;
+
+  constructor(totalEnemies: number, gridWidth: number, gridDepth: number) {
+    this.chunkSize = DEMO_CONFIG.lod.chunkSize;
+    this.halfWorld = Math.max(gridWidth, gridDepth) * 0.5 + 128;
+    const worldSize = this.halfWorld * 2;
+    this.cols = Math.max(1, Math.ceil(worldSize / this.chunkSize));
+    this.chunkCount = this.cols * this.cols;
+    // Центрированный грид: узел (0, 0) мира лежит в центре центрального чанка.
+    this.origin = -this.cols * this.chunkSize * 0.5;
+
+    this.chunkHead = new Int32Array(this.chunkCount);
+    this.chunkHead.fill(-1);
+    this.nextInChunk = new Int32Array(totalEnemies);
+    this.nextInChunk.fill(-1);
+    this.prevInChunk = new Int32Array(totalEnemies);
+    this.prevInChunk.fill(-1);
+    this.enemyChunk = new Int32Array(totalEnemies);
+    this.enemyChunk.fill(-1);
+    this.chunkMinX = new Float32Array(this.chunkCount);
+    this.chunkMaxX = new Float32Array(this.chunkCount);
+    this.chunkMinZ = new Float32Array(this.chunkCount);
+    this.chunkMaxZ = new Float32Array(this.chunkCount);
+    this.chunkVisible = new Uint8Array(this.chunkCount);
+    this.chunkAiActiveCount = new Uint16Array(this.chunkCount);
+    this.chunkCompactLodCount = new Uint16Array(this.chunkCount);
+
+    for (let cz = 0; cz < this.cols; cz++) {
+      for (let cx = 0; cx < this.cols; cx++) {
+        const id = cz * this.cols + cx;
+        this.chunkMinX[id] = this.origin + cx * this.chunkSize;
+        this.chunkMaxX[id] = this.origin + (cx + 1) * this.chunkSize;
+        this.chunkMinZ[id] = this.origin + cz * this.chunkSize;
+        this.chunkMaxZ[id] = this.origin + (cz + 1) * this.chunkSize;
+      }
+    }
+  }
+
+  public chunkIndexAt(x: number, z: number): number {
+    const cx = Math.max(0, Math.min(this.cols - 1, Math.floor((x - this.origin) / this.chunkSize)));
+    const cz = Math.max(0, Math.min(this.cols - 1, Math.floor((z - this.origin) / this.chunkSize)));
+    return cz * this.cols + cx;
+  }
+
+  public insert(enemyId: number, x: number, z: number): void {
+    const chunkId = this.chunkIndexAt(x, z);
+    this.enemyChunk[enemyId] = chunkId;
+
+    const head = this.chunkHead[chunkId];
+    this.nextInChunk[enemyId] = head;
+    this.prevInChunk[enemyId] = -1;
+    if (head !== -1) this.prevInChunk[head] = enemyId;
+    this.chunkHead[chunkId] = enemyId;
+  }
+
+  public move(
+    enemyId: number,
+    newX: number,
+    newZ: number,
+    isAiActive: boolean,
+    isCompactLod: boolean,
+  ): number {
+    const newChunk = this.chunkIndexAt(newX, newZ);
+    const oldChunk = this.enemyChunk[enemyId];
+    if (newChunk === oldChunk) return newChunk;
+
+    // Unlink from old chunk
+    const prev = this.prevInChunk[enemyId];
+    const next = this.nextInChunk[enemyId];
+    if (prev !== -1) this.nextInChunk[prev] = next;
+    else this.chunkHead[oldChunk] = next;
+    if (next !== -1) this.prevInChunk[next] = prev;
+
+    // Transfer counters
+    if (isAiActive) this.chunkAiActiveCount[oldChunk]--;
+    if (isCompactLod) this.chunkCompactLodCount[oldChunk]--;
+
+    // Link into new chunk
+    this.enemyChunk[enemyId] = newChunk;
+    const head = this.chunkHead[newChunk];
+    this.nextInChunk[enemyId] = head;
+    this.prevInChunk[enemyId] = -1;
+    if (head !== -1) this.prevInChunk[head] = enemyId;
+    this.chunkHead[newChunk] = enemyId;
+
+    if (isAiActive) this.chunkAiActiveCount[newChunk]++;
+    if (isCompactLod) this.chunkCompactLodCount[newChunk]++;
+
+    return newChunk;
+  }
+
+  public setAiActive(enemyId: number, delta: 1 | -1): void {
+    const chunkId = this.enemyChunk[enemyId];
+    if (chunkId === -1) return;
+    this.chunkAiActiveCount[chunkId] += delta;
+  }
+
+  public setCompactLod(enemyId: number, delta: 1 | -1): void {
+    const chunkId = this.enemyChunk[enemyId];
+    if (chunkId === -1) return;
+    this.chunkCompactLodCount[chunkId] += delta;
+  }
+
+  public distSqToChunk(chunkId: number, px: number, pz: number): number {
+    const dx =
+      px < this.chunkMinX[chunkId]
+        ? this.chunkMinX[chunkId] - px
+        : px > this.chunkMaxX[chunkId]
+          ? px - this.chunkMaxX[chunkId]
+          : 0;
+    const dz =
+      pz < this.chunkMinZ[chunkId]
+        ? this.chunkMinZ[chunkId] - pz
+        : pz > this.chunkMaxZ[chunkId]
+          ? pz - this.chunkMaxZ[chunkId]
+          : 0;
+    return dx * dx + dz * dz;
+  }
+}

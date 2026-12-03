@@ -37,72 +37,27 @@ export function hillHeightAt(shape: HillShape, x: number, z: number): number {
 }
 
 /**
- * Precomputed ground height lookup table covering the whole walkable ground.
- * Enemies sample it with one bilinear lookup instead of evaluating the hill
- * function per instance, which keeps crowd movement cheap.
+ * Analytical terrain height sampler: evaluates the hill function directly
+ * instead of precomputing a 1 MB LUT. Returns 0 outside the hill radius,
+ * so the ground stays flat beyond it.
  */
-export class GroundHeightfield {
-  private readonly minX: number;
-  private readonly minZ: number;
-  private readonly cellSize: number;
-  private readonly cols: number;
-  private readonly rows: number;
-  private readonly heights: Float32Array;
+export function createTerrainHeightSampler(shape: HillShape): HeightSampler {
+  const cx = shape.centerX;
+  const cz = shape.centerZ;
+  const r = shape.radius;
+  const rSq = r * r;
+  const h = shape.height;
 
-  constructor(hill: HillShape, groundSize: number, resolution: number) {
-    const safeResolution = Math.max(0.1, resolution);
-    const maxSamples = 512;
-    const samples = Math.min(
-      maxSamples,
-      Math.max(2, Math.ceil(groundSize / safeResolution) + 1),
-    );
-
-    this.cols = samples;
-    this.rows = samples;
-    this.minX = -groundSize * 0.5;
-    this.minZ = -groundSize * 0.5;
-    this.cellSize = groundSize / (samples - 1);
-    this.heights = new Float32Array(samples * samples);
-
-    for (let row = 0; row < samples; row++) {
-      const z = this.minZ + row * this.cellSize;
-      const rowOffset = row * samples;
-      for (let col = 0; col < samples; col++) {
-        const x = this.minX + col * this.cellSize;
-        this.heights[rowOffset + col] = hillHeightAt(hill, x, z);
-      }
-    }
-  }
-
-  public heightAt(x: number, z: number): number {
-    const fx = (x - this.minX) / this.cellSize;
-    const fz = (z - this.minZ) / this.cellSize;
-
-    if (
-      fx < 0 ||
-      fz < 0 ||
-      fx > this.cols - 1 ||
-      fz > this.rows - 1
-    ) {
-      return 0;
-    }
-
-    const x0 = Math.min(Math.floor(fx), this.cols - 2);
-    const z0 = Math.min(Math.floor(fz), this.rows - 2);
-    const tx = fx - x0;
-    const tz = fz - z0;
-
-    const row0 = z0 * this.cols;
-    const row1 = row0 + this.cols;
-    const h00 = this.heights[row0 + x0];
-    const h10 = this.heights[row0 + x0 + 1];
-    const h01 = this.heights[row1 + x0];
-    const h11 = this.heights[row1 + x0 + 1];
-
-    const top = h00 + (h10 - h00) * tx;
-    const bottom = h01 + (h11 - h01) * tx;
-    return top + (bottom - top) * tz;
-  }
+  return (x: number, z: number): number => {
+    const dx = x - cx;
+    if (dx <= -r || dx >= r) return 0;
+    const dz = z - cz;
+    if (dz <= -r || dz >= r) return 0;
+    const dSq = dx * dx + dz * dz;
+    if (dSq >= rSq) return 0;
+    const t = 1 - Math.sqrt(dSq) / r;
+    return h * t * t * (3 - 2 * t);
+  };
 }
 
 /**

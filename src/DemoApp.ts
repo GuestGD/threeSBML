@@ -32,6 +32,7 @@ export class DemoApp {
   private mobileControls: MobileControls | null = null;
 
   private cachedAssets: LoadedAssets | null = null;
+  private cachedBaked: CombinedBakedAnimations | null = null;
   private session: ActiveSession | null = null;
   private startToken = 0;
   private rafId = 0;
@@ -129,25 +130,29 @@ export class DemoApp {
       }
 
       this.ui.setLoading(true, "Baking skeletal animations...");
-      // Yield one frame so the loading text paints before synchronous baking
       await new Promise<void>((resolve) =>
         requestAnimationFrame(() => resolve()),
       );
       if (token !== this.startToken || this.disposed) return;
 
       const assets = this.cachedAssets;
-      const baked = bakeCombinedEnemyAnimations(
-        ENEMY_DEFS,
-        assets.enemyGlbs,
-        DEMO_CONFIG.animation.bakeFps,
-        DEMO_CONFIG.animation.dynamicPoseRows,
-      );
+      let baked = this.cachedBaked;
+      if (!baked) {
+        baked = bakeCombinedEnemyAnimations(
+          ENEMY_DEFS,
+          assets.enemyGlbs,
+          DEMO_CONFIG.animation.bakeFps,
+          DEMO_CONFIG.animation.dynamicPoseRows,
+        );
+        this.cachedBaked = baked;
+      }
 
       const batchedMesh = new SkinnedBatchedMeshLod(
         baked,
         assets.enemiesDiffuseArray,
         enemiesPerType,
         DEMO_CONFIG.grid.spacing,
+        this.device.isTouch,
       );
 
       const playerSpawnZ =
@@ -187,7 +192,7 @@ export class DemoApp {
       );
 
       // Warm up shaders before entering the render loop
-      batchedMesh.updateLodAndSync(sceneHandle.camera.position);
+      batchedMesh.updateLodAndSync(sceneHandle.camera);
       this.renderer.compile(sceneHandle.scene, sceneHandle.camera);
       // Upload the static bone rows and initial instance data once, so the
       // per-frame partial uploads that follow never leave untouched data stale.
@@ -253,7 +258,7 @@ export class DemoApp {
 
       playerController.update(simDt);
       batchedMesh.advanceTime(simDt);
-      batchedMesh.updateLods(sceneHandle.camera.position);
+      batchedMesh.updateLods(sceneHandle.camera);
       enemySystem.update(simDt, sceneHandle.camera.position);
       batchedMesh.syncRenderData();
       audioPool.update(simDt);
@@ -343,7 +348,7 @@ export class DemoApp {
     active.playerController.dispose();
     active.audioPool.dispose();
     active.batchedMesh.dispose();
-    active.baked.dispose();
+    active.baked.boneTexture.clearUpdateRanges();
     active.sceneHandle.dispose();
     this.renderer.renderLists.dispose();
   }
@@ -361,6 +366,11 @@ export class DemoApp {
     if (this.cachedAssets) {
       this.cachedAssets.dispose();
       this.cachedAssets = null;
+    }
+
+    if (this.cachedBaked) {
+      this.cachedBaked.dispose();
+      this.cachedBaked = null;
     }
 
     this.ui.dispose();

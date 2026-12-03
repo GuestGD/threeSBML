@@ -2,6 +2,30 @@ export type EnemyId = "mutant" | "soldier" | "zombie";
 
 export type EnemyAnimState = "dance" | "chase" | "attack";
 
+export type LodMaterialTier = "standard" | "lambert" | "basic";
+
+export interface GridDimensions {
+  cols: number;
+  rows: number;
+  groupsPerRow: number;
+  gridWidth: number;
+  gridDepth: number;
+}
+
+export function computeEnemyGridDimensions(
+  enemiesPerType: number,
+  typeCount: number,
+  spacing: number,
+): GridDimensions {
+  const total = enemiesPerType * typeCount;
+  const groupsPerRow = Math.max(1, Math.round(Math.sqrt(total) / typeCount));
+  const cols = groupsPerRow * typeCount;
+  const rows = Math.ceil(total / cols);
+  const gridWidth = Math.max(0, (cols - 1) * spacing);
+  const gridDepth = Math.max(0, (rows - 1) * spacing);
+  return { cols, rows, groupsPerRow, gridWidth, gridDepth };
+}
+
 export interface EnemyDef {
   readonly id: EnemyId;
   readonly label: string;
@@ -120,7 +144,7 @@ export const DEMO_CONFIG = {
      * Extra rows reserved above the static baked frames inside the shared
      * bone texture. Used by the CPU pose blender for near-LOD crossfades.
      */
-    dynamicPoseRows: 96,
+    dynamicPoseRows: 64,
   },
   grid: {
     /** Distance between neighboring enemies in meters */
@@ -175,5 +199,19 @@ export const DEMO_CONFIG = {
     near: 0.1,
     far: 1200,
     toneMappingExposure: 1.0,
+  },
+  lod: {
+    /** Размер пространственного чанка в метрах (куллинг + AI broadphase) */
+    chunkSize: 20,
+    /** Бюджеты одновременных инстансов для [LOD0, LOD1, LOD2] на десктопе (LOD3+ = безлимитный фон) */
+    desktopBudgets: [48, 180, 900] as readonly number[],
+    /** Бюджеты одновременных инстансов для [LOD0, LOD1, LOD2] на touch-устройствах */
+    mobileBudgets: [16, 64, 320] as readonly number[],
+    /** Бонус (множитель < 1) к distSq для врагов, уже находящихся на <= текущем LOD, чтобы не мигали */
+    hysteresisFactor: 0.82,
+    /** Тип материала для каждого LOD-уровня (последний применяется ко всем старшим уровням) */
+    materialTiers: ["standard", "standard", "lambert", "basic"] as readonly LodMaterialTier[],
+    /** Компенсирующий множитель яркости для unlit basic-материала (LOD3+) */
+    basicLodColor: 0xc8c4be,
   },
 } as const;
