@@ -1,4 +1,5 @@
 {
+  "version": "0.1.0",
   "dependencies": {
     "three": "^0.187.0"
   },
@@ -18,6 +19,7 @@
       "main.ts",
       "package.json",
       "README.md",
+      "AGENTS.md",
       "PLAN.md"
     ],
     "exclude": [

@@ -66,8 +66,11 @@ export class AudioPoolManager {
     }
 
     const ctx = this.listener.context;
-    if (ctx.state === "suspended") {
-      ctx.resume().catch(() => {});
+    if (ctx.state !== "running") {
+      if (ctx.state === "suspended") {
+        void ctx.resume().catch(() => {});
+      }
+      return;
     }
 
     const voice = bucket.voices[bucket.cursor];

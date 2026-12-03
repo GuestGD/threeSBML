@@ -29,6 +29,7 @@ export class PlayerController {
   private readonly onPointerLockChangeBound: () => void;
   private readonly onCanvasClickBound: () => void;
   private readonly onWindowBlurBound: () => void;
+  private readonly onContextMenuBound: () => void;
 
   constructor(
     private readonly camera: THREE.PerspectiveCamera,
@@ -55,12 +56,14 @@ export class PlayerController {
     this.onPointerLockChangeBound = this.handlePointerLockChange.bind(this);
     this.onCanvasClickBound = this.handleCanvasClick.bind(this);
     this.onWindowBlurBound = this.handleWindowBlur.bind(this);
+    this.onContextMenuBound = this.handleWindowBlur.bind(this);
 
     document.addEventListener("keydown", this.onKeyDownBound);
     document.addEventListener("keyup", this.onKeyUpBound);
     document.addEventListener("mousemove", this.onMouseMoveBound);
     document.addEventListener("pointerlockchange", this.onPointerLockChangeBound);
     window.addEventListener("blur", this.onWindowBlurBound);
+    window.addEventListener("contextmenu", this.onContextMenuBound);
     this.canvas.addEventListener("click", this.onCanvasClickBound);
   }
 
@@ -229,6 +232,7 @@ export class PlayerController {
       this.onPointerLockChangeBound,
     );
     window.removeEventListener("blur", this.onWindowBlurBound);
+    window.removeEventListener("contextmenu", this.onContextMenuBound);
     this.canvas.removeEventListener("click", this.onCanvasClickBound);
 
     if (document.pointerLockElement === this.canvas) {

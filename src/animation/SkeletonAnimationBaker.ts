@@ -28,10 +28,8 @@ export interface BakedEnemyRig {
   parentBoneIndices: Int16Array;
   /** Bone indices ordered so every parent comes before its children. */
   boneOrder: Uint16Array;
-  /** Rigid bind-space inverse rotation, 4 floats per bone. */
-  boneInverseQuats: Float32Array;
-  /** Rigid bind-space inverse translation, 3 floats per bone. */
-  boneInversePositions: Float32Array;
+  /** Effective bind-space inverse matrix per bone (boneInverses[b] * bindMatrix), 16 floats per bone. */
+  boneInverseMatrices: Float32Array;
 }
 
 export interface CombinedBakedAnimations {
@@ -57,6 +55,8 @@ export interface CombinedBakedAnimations {
   dispose: () => void;
 }
 
+export const LOCAL_BONE_STRIDE = 10; // quat(4) + pos(3) + scale(3)
+
 const ANIM_STATES: readonly EnemyAnimState[] = ["dance", "chase", "attack"];
 
 const _tempMat = new THREE.Matrix4();
@@ -70,6 +70,8 @@ const _localQuat = new THREE.Quaternion();
 const _localScale = new THREE.Vector3();
 const _sortWeights = new Float32Array(4);
 const _sortIndices = new Float32Array(4);
+const _skinMat = new THREE.Matrix4();
+const _invMat = new THREE.Matrix4();
 
 function findMatchingClip(
   clips: THREE.AnimationClip[],
@@ -239,6 +241,76 @@ function assertUnitJointScale(
   );
 }
 
+/**
+ * Validates that every LOD mesh shares the same skeleton topology and bind
+ * matrices as the primary mesh. Throws a descriptive error on mismatch.
+ */
+function validateLodSkeletons(
+  primaryMesh: THREE.SkinnedMesh,
+  lodSources: readonly THREE.SkinnedMesh[],
+  glbPath: string,
+): void {
+  const primaryBones = primaryMesh.skeleton.bones;
+  const primaryBind = primaryMesh.bindMatrix.elements;
+  const primaryInverses = primaryMesh.skeleton.boneInverses;
+
+  for (let l = 1; l < lodSources.length; l++) {
+    const lodMesh = lodSources[l];
+    const lodBones = lodMesh.skeleton.bones;
+    const lodBind = lodMesh.bindMatrix.elements;
+    const lodInverses = lodMesh.skeleton.boneInverses;
+
+    if (lodBones.length !== primaryBones.length) {
+      throw new Error(
+        `[SkeletonAnimationBaker] LOD ${l} in "${glbPath}" has ${lodBones.length} bones, ` +
+          `primary has ${primaryBones.length}. Skeletons must match.`,
+      );
+    }
+
+    for (let b = 0; b < primaryBones.length; b++) {
+      const a = primaryBones[b];
+      const c = lodBones[b];
+      if (c !== a && c.name !== a.name) {
+        throw new Error(
+          `[SkeletonAnimationBaker] LOD ${l} in "${glbPath}" bone[${b}] is "${c.name}", ` +
+            `primary bone[${b}] is "${a.name}". Bone order/name mismatch.`,
+        );
+      }
+    }
+
+    for (let e = 0; e < 16; e++) {
+      if (Math.abs(lodBind[e] - primaryBind[e]) > 1e-4) {
+        throw new Error(
+          `[SkeletonAnimationBaker] LOD ${l} in "${glbPath}" bindMatrix differs from primary.`,
+        );
+      }
+    }
+
+    if (lodMesh.bindMode !== primaryMesh.bindMode) {
+      throw new Error(
+        `[SkeletonAnimationBaker] LOD ${l} in \"${glbPath}\" bindMode differs from primary.`,
+      );
+    }
+
+    for (let b = 0; b < primaryBones.length; b++) {
+      const aInv = primaryInverses[b];
+      const cInv = lodInverses[b];
+      if (!aInv || !cInv) {
+        throw new Error(
+          `[SkeletonAnimationBaker] LOD ${l} in \"${glbPath}\" boneInverses[${b}] is missing.`,
+        );
+      }
+      for (let e = 0; e < 16; e++) {
+        if (Math.abs(cInv.elements[e] - aInv.elements[e]) > 1e-4) {
+          throw new Error(
+            `[SkeletonAnimationBaker] LOD ${l} in "${glbPath}" boneInverses[${b}] differs from primary.`,
+          );
+        }
+      }
+    }
+  }
+}
+
 function bakeSingleClipData(
   root: THREE.Object3D,
   skinnedMesh: THREE.SkinnedMesh,
@@ -265,15 +337,20 @@ function bakeSingleClipData(
   const sourceStep =
     frameCount > 1 ? sourceDuration / (frameCount - 1) : 0;
 
-  const textureWidth = bonesAmount * 2;
-  const data = new Float32Array(textureWidth * frameCount * 4);
-  const localData = new Float32Array(textureWidth * frameCount * 4);
+  const dataStride = bonesAmount * 8;
+  const localStride = bonesAmount * LOCAL_BONE_STRIDE;
+  const data = new Float32Array(dataStride * frameCount);
+  const localData = new Float32Array(localStride * frameCount);
 
   const mixer = new THREE.AnimationMixer(root);
   const action = mixer.clipAction(clip);
   action.setLoop(THREE.LoopOnce, 1);
   action.clampWhenFinished = true;
   action.play();
+
+  skinnedMesh.updateMatrixWorld(true);
+
+  const useBindInverse = skinnedMesh.bindMode === THREE.DetachedBindMode;
 
   for (let f = 0; f < frameCount; f++) {
     mixer.setTime(f * sourceStep);
@@ -282,15 +359,23 @@ function bakeSingleClipData(
 
     const boneMatrices = skeleton.boneMatrices;
     if (!boneMatrices) continue;
-    const rowBase = f * textureWidth * 4;
+    const rowBase = f * dataStride;
+    const localRowBase = f * localStride;
 
     for (let b = 0; b < bonesAmount; b++) {
       const bone = bones[b];
       const base = rowBase + b * 8;
+      const localBase = localRowBase + b * LOCAL_BONE_STRIDE;
 
-      // World-space skinning matrix (bone.matrixWorld * boneInverse).
+      // World-space skinning matrix: bindMatrixInverse * boneMatrix * bindMatrix
       _tempMat.fromArray(boneMatrices, b * 16);
-      _tempMat.decompose(_tempPos, _tempQuat, _tempScale);
+      if (useBindInverse) {
+        _skinMat.multiplyMatrices(skinnedMesh.bindMatrixInverse, _tempMat);
+        _skinMat.multiply(skinnedMesh.bindMatrix);
+      } else {
+        _skinMat.multiplyMatrices(_tempMat, skinnedMesh.bindMatrix);
+      }
+      _skinMat.decompose(_tempPos, _tempQuat, _tempScale);
       _tempQuat.normalize();
       assertUnitJointScale(_tempScale, clip.name, f, bone.name);
 
@@ -308,23 +393,24 @@ function bakeSingleClipData(
       if (parent >= 0) {
         _parentWorldInverse.copy(bones[parent].matrixWorld).invert();
         _localMat.multiplyMatrices(_parentWorldInverse, bone.matrixWorld);
+      } else if (useBindInverse) {
+        _localMat.multiplyMatrices(skinnedMesh.bindMatrixInverse, bone.matrixWorld);
       } else {
         _localMat.copy(bone.matrixWorld);
       }
       _localMat.decompose(_localPos, _localQuat, _localScale);
       _localQuat.normalize();
 
-      localData[base + 0] = _localQuat.x;
-      localData[base + 1] = _localQuat.y;
-      localData[base + 2] = _localQuat.z;
-      localData[base + 3] = _localQuat.w;
-      localData[base + 4] = _localPos.x;
-      localData[base + 5] = _localPos.y;
-      localData[base + 6] = _localPos.z;
-      // Local transforms can carry a non-unit uniform scale (glTF armatures
-      // often scale a centimeter skeleton down). It has to be preserved so
-      // that rebuilding world matrices reproduces the baked pose exactly.
-      localData[base + 7] = _localScale.x;
+      localData[localBase + 0] = _localQuat.x;
+      localData[localBase + 1] = _localQuat.y;
+      localData[localBase + 2] = _localQuat.z;
+      localData[localBase + 3] = _localQuat.w;
+      localData[localBase + 4] = _localPos.x;
+      localData[localBase + 5] = _localPos.y;
+      localData[localBase + 6] = _localPos.z;
+      localData[localBase + 7] = _localScale.x;
+      localData[localBase + 8] = _localScale.y;
+      localData[localBase + 9] = _localScale.z;
     }
   }
 
@@ -491,8 +577,7 @@ export function bakeCombinedEnemyAnimations(
     clips: TempClipEntry[];
     parentBoneIndices: Int16Array;
     boneOrder: Uint16Array;
-    boneInverseQuats: Float32Array;
-    boneInversePositions: Float32Array;
+    boneInverseMatrices: Float32Array;
   }
 
   const tempRigs: TempRigData[] = [];
@@ -556,6 +641,8 @@ export function bakeCombinedEnemyAnimations(
 
     const primaryMesh = lodSources[0];
     const skeleton = primaryMesh.skeleton;
+    // Validate LOD skeletons before baking
+    validateLodSkeletons(primaryMesh, lodSources, def.glbPath);
     // Capture the authored node-local rest transforms before any clip is
     // applied. skeleton.pose() must not be used here: for glTF rigs whose
     // inverse bind matrices contain scale (e.g. a 0.01 armature compensated
@@ -570,23 +657,15 @@ export function bakeCombinedEnemyAnimations(
     if (bonesAmount > maxBones) maxBones = bonesAmount;
 
     const hierarchy = buildBoneHierarchy(skeleton);
-    const boneInverseQuats = new Float32Array(bonesAmount * 4);
-    const boneInversePositions = new Float32Array(bonesAmount * 3);
+    const boneInverseMatrices = new Float32Array(bonesAmount * 16);
     for (let b = 0; b < bonesAmount; b++) {
       const inverse = skeleton.boneInverses[b];
-      if (!inverse) {
-        boneInverseQuats[b * 4 + 3] = 1;
-        continue;
+      if (inverse) {
+        _invMat.multiplyMatrices(inverse, primaryMesh.bindMatrix);
+      } else {
+        _invMat.copy(primaryMesh.bindMatrix);
       }
-      inverse.decompose(_tempPos, _tempQuat, _tempScale);
-      _tempQuat.normalize();
-      boneInverseQuats[b * 4 + 0] = _tempQuat.x;
-      boneInverseQuats[b * 4 + 1] = _tempQuat.y;
-      boneInverseQuats[b * 4 + 2] = _tempQuat.z;
-      boneInverseQuats[b * 4 + 3] = _tempQuat.w;
-      boneInversePositions[b * 3 + 0] = _tempPos.x;
-      boneInversePositions[b * 3 + 1] = _tempPos.y;
-      boneInversePositions[b * 3 + 2] = _tempPos.z;
+      _invMat.toArray(boneInverseMatrices, b * 16);
     }
 
     const lodGeometries: THREE.BufferGeometry[] = [];
@@ -666,15 +745,16 @@ export function bakeCombinedEnemyAnimations(
       clips: rigClips,
       parentBoneIndices: hierarchy.parentBoneIndices,
       boneOrder: hierarchy.boneOrder,
-      boneInverseQuats,
-      boneInversePositions,
+      boneInverseMatrices,
     });
   }
   // Pack all baked clip rows into one combined RGBA32F boneTexture
   const boneTexWidth = maxBones * 2;
   const boneTexRows = totalFrames + Math.max(0, dynamicRowCount);
   const combinedBoneData = new Float32Array(boneTexWidth * boneTexRows * 4);
-  const combinedLocalData = new Float32Array(boneTexWidth * totalFrames * 4);
+  const combinedLocalData = new Float32Array(
+    maxBones * LOCAL_BONE_STRIDE * totalFrames,
+  );
   const rigs: BakedEnemyRig[] = [];
   const rigsById = new Map<EnemyId, BakedEnemyRig>();
 
@@ -682,6 +762,8 @@ export function bakeCombinedEnemyAnimations(
   for (let r = 0; r < tempRigs.length; r++) {
     const tr = tempRigs[r];
     const srcWidth = tr.bonesAmount * 2;
+    const localSrcStride = tr.bonesAmount * LOCAL_BONE_STRIDE;
+    const localDstStride = maxBones * LOCAL_BONE_STRIDE;
     const clipRecord = {} as Record<EnemyAnimState, BakedClipInfo>;
 
     for (let c = 0; c < tr.clips.length; c++) {
@@ -696,9 +778,14 @@ export function bakeCombinedEnemyAnimations(
           clip.data.subarray(srcStart, srcStart + srcWidth * 4),
           dstStart,
         );
+        const localSrcStart = f * localSrcStride;
+        const localDstStart = (clipOffset + f) * localDstStride;
         combinedLocalData.set(
-          clip.localData.subarray(srcStart, srcStart + srcWidth * 4),
-          dstStart,
+          clip.localData.subarray(
+            localSrcStart,
+            localSrcStart + localSrcStride,
+          ),
+          localDstStart,
         );
       }
 
@@ -722,8 +809,7 @@ export function bakeCombinedEnemyAnimations(
       clips: clipRecord,
       parentBoneIndices: tr.parentBoneIndices,
       boneOrder: tr.boneOrder,
-      boneInverseQuats: tr.boneInverseQuats,
-      boneInversePositions: tr.boneInversePositions,
+      boneInverseMatrices: tr.boneInverseMatrices,
     };
     rigs.push(bakedRig);
     rigsById.set(tr.def.id, bakedRig);

@@ -10,44 +10,47 @@ A high-performance **Three.js (WebGL2)** crowd rendering demo showcasing **Skinn
 
 ## Features
 
-### Per-LOD `THREE.BatchedMesh` Buckets (`SkinnedBatchedMeshLod`)
+### Spatial Chunk Grid & Chunk-Level Culling (`SpatialChunkGrid`)
 
-- Geometry is uploaded once per `(enemyType, LOD)` — never duplicated per instance.
-- One `THREE.BatchedMesh` per absolute LOD tier (`LOD0`, `LOD1`, `LOD2+`), enabling pure visibility-based LOD switching (`setVisibleAt`) and per-instance frustum culling (`perObjectFrustumCulled = true`).
-- Each tier compiles a specialized `BatchedSkinnedMaterial` (`SKIN_INFLUENCES` = `4` / `2` / `1`), avoiding unused bone fetches and branches on distant crowds.
+- **`20×20 m` intrusive doubly-linked spatial grid** (`src/meshes/SpatialChunkGrid.ts`, `chunkSize = 20`) storing per-chunk head / next / prev links (`chunkHead`, `nextInChunk`, `prevInChunk`, `enemyChunk`) for `O(1)` enemy insertion and migration when chasing enemies cross cell boundaries.
+- **Chunk-level frustum culling** with `reversedDepth` support (`WebGLRenderer` reversed depth buffer, `reversedDepthBuffer: true` in `DemoApp.ts`). Chunks are tested once against the view frustum (`_frustum.intersectsBox`) and off-screen chunks are skipped entirely — `perObjectFrustumCulled = false` on every `BatchedMesh`, so no per-instance frustum checks are issued.
+- **Broadphase sleeping-chunk skip:** `EnemySystem` skips any chunk whose `chunkAiActiveCount === 0` and whose distance to the player exceeds `aggroRadius` (`14 m`), avoiding per-frame iteration over distant idle crowds (30,000+ enemies).
+- **Broadphase LOD skip:** chunks outside the frustum or beyond `maxCompactDistSq` bypass per-enemy LOD distance checks completely and fall back to the background `LOD3+` tier.
 
-### Baked Quaternion Skeletal Animation & GPU Playback
+### Budgeted Compact `BatchedMesh` Tiers & Cascading LODs (`SkinnedBatchedMeshLod`)
 
-- `SkeletonAnimationBaker` bakes `dance`, `chase`, and `attack` clips at 30 FPS into a shared `RGBA32F` `boneTexture` (unit quaternion + translation = 2 texels per bone per frame).
-- Steady-state animation frames are resolved directly in the vertex shader from a shared `uTime` uniform and `uClipDesc` table.
-- Per-instance metadata is packed into a single RGBA texel `(dynamicRow, startTime, descriptorIndex, texLayer)` in `instanceDataTexture`, uploaded only on state changes or crossfades via partial `updateRanges`.
+- **Hard instance budgets** for near/mid LODs — `[48, 180, 900]` on desktop (`desktopBudgets`), `[16, 64, 320]` on touch devices (`mobileBudgets`) — each backed by a compact `THREE.BatchedMesh` pool with `O(1)` slot free-lists (`freeSlots` / `freeTop`), Phase A/B slot swap (release old slot, then allocate from free-list), and on-demand `setGeometryIdAt` switching when a slot's geometry type changes.
+- **Nearest-first selection with distance hysteresis** (`hysteresisFactor = 0.82`, applied to `distSq` when the instance is already at `<= targetLod`, preventing boundary popping) and **cascading overflow** (`LOD0 → LOD1 → LOD2 → LOD3+`): when a tier's budget is exceeded, excess candidates spill into the next LOD tier, and anything beyond `LOD2` lands in the background tier.
+- **Background `BatchedMesh` (`LOD3+`)** holds the entire distant crowd with per-instance chunk-level visibility toggling (`setVisibleAt`), unbounded by budget.
+- **Dense `dirtyMatrixList`** syncs transforms only for moved or LOD-switched instances instead of scanning all `totalEnemies`.
+- **Row-aligned `addUpdateRange` coalescing** (`addRowAlignedUpdateRanges`) for both compact and background `instanceDataTexture`s, respecting Three.js r187's per-row `texSubImage2D` constraint (`INSTANCE_DATA_TEX_WIDTH = 256`).
 
-### Spaghetti-Free Crossfades (`BonePoseBlender`)
+### Per-LOD Material & Shader Specialization (`BatchedSkinnedMaterial`)
 
-- Blending world-space skinning matrices directly causes bone chain stretching when joint angles diverge.
-- For near-field (`LOD0`) transitions, `BonePoseBlender` blends parent-relative local transforms on the CPU, rebuilds world matrices root-to-leaves, and writes only the updated rows into the tail of the shared `boneTexture`. Distant LODs hard-cut on the GPU.
+- **Tiered materials** (`materialTiers: ["standard", "standard", "lambert", "basic"]`):
+  - `LOD0` (`4` bone influences, dynamic crossfade enabled) & `LOD1` (`2` influences): `MeshStandardMaterial` — GGX PBR + PMREM IBL (`envMapIntensity`, `roughness`, `metalness`).
+  - `LOD2` (`1` influence): `MeshLambertMaterial` — vertex-lit diffuse, eliminating per-fragment GGX PBR and PMREM `envMap` lookups.
+  - `LOD3+` (`1` influence): `MeshBasicMaterial` with brightness compensation (`basicLodColor: 0xc8c4be`) and `SKIN_NORMALS` disabled — skips normal skinning/normalization in the vertex shader and lighting in the fragment shader.
+- **Shader micro-optimizations:** bitwise texel addressing (`g_instId & 255`, `g_instId >> 8`) for the fixed `256`-wide `instanceDataTexture` instead of integer modulo/division, and `flat varying int vMapLayer` to avoid per-fragment interpolation and `floor()` rounding. `Texture2DArray` diffuse maps are sampled via `vMapLayer`.
 
-### Compressed Assets & Texture Arrays
+### Baked Quaternion Animation, Local-Space Crossfades & Lazy CPU Progress
 
-- KTX2 (Basis Universal) `Texture2DArray` for enemy diffuse maps sampled via `vMapLayer`, plus KTX2 ground diffuse/normal maps.
-- Draco-compressed GLTF/GLB character meshes with automatic LOD extraction sorted by vertex count.
-- HDR equirectangular skybox/IBL environment (`skybox1k.hdr`).
+- `SkeletonAnimationBaker` bakes `dance`, `chase`, and `attack` at **30 FPS** (`bakeFps`) into a shared `RGBA32F` `boneTexture`, handling `AttachedBindMode` vs `DetachedBindMode` (`bindMatrixInverse` / `bindMatrix` multiplication), full `boneInverseMatrices` (`boneInverseMatrices` per bone), and `LOCAL_BONE_STRIDE = 10` (quat `xyzw` + pos `xyz` + scale `xyz`) for 3D local scale.
+- `BonePoseBlender` performs **local-space crossfades** for `LOD0` using 3×4 affine matrix hierarchy reconstruction (parent-first `boneOrder` walk) and Shepherd's quaternion extraction (matrix-to-quat with trace-based branch selection). The `dynamicPoseRows` pool (`dynamicPoseRows = 64` rows) covers the `LOD0` budget (`48`), preventing pool exhaustion; `beginFrame()` / `endFrame()` upload each written dynamic row as its own row-aligned texture update range.
+- **Lazy CPU progress (`EnemySystem`):** `animProgress` is stepped on the CPU only during `STATE_ATTACK` (for sound triggers and clip completion); `dance` and `chase` run purely on the GPU from `uTime - startTime` and resolve progress lazily on state transitions via `computeGpuAnimProgress`.
 
-### Crowd AI, Terrain & Pooled Audio
+### Memory, Asset Caching & Render Loop Optimizations
 
-- Data-oriented (SoA) `EnemySystem` with `dance` / `chase` / `attack` state machine, per-type engagement distances (ranged `Soldier`, melee `Mutant` and `Zombie`), and deterministic phase desynchronization.
-- Adaptive walkable ground and a climbable vantage hill backed by a bilinear `GroundHeightfield` LUT (`Terrain.ts`).
-- Pooled Web Audio attack SFX (`AudioPoolManager`) with voice capping and cooldown throttling.
-
----
+- **Analytical terrain sampler (`Terrain.ts`):** the 1 MB `512×512` `GroundHeightfield` LUT was replaced with an exact AABB-guarded analytical hill height sampler (`createTerrainHeightSampler` — early-outs on `dx <= -r || dx >= r`, then `dSq >= rSq`, then the smoothstep bell curve). The rendered hill mesh (`createHillGeometry`) samples the same function, so visuals and walkable heights match.
+- **Session bake caching (`DemoApp.ts`):** `CombinedBakedAnimations` (`cachedBaked`) is retained across menu restarts, eliminating synchronous GLB re-baking when changing enemy count.
+- **Power-friendly pause & zero-innerHTML HUD:** the `requestAnimationFrame` loop halts behind the mobile pause gate (`MobileGate` → `MobileControls.isBlocked` → `DemoApp.setPaused`), and `DemoUi` updates cached DOM `textContent` nodes instead of rebuilding `innerHTML` every frame.
+- Compressed KTX2 `Texture2DArray` / ground maps, Draco-compressed GLTF/GLB meshes, HDR skybox/IBL (`skybox1k.hdr`), and pooled non-blocking Web Audio (`AudioPoolManager` with voice capping and cooldown throttling).
 
 ## Controls & HUD
 
-- **Startup Screen:** Select the number of enemies per type (`3 × count` total) before launching.
-- **Click scene:** Lock pointer for first-person look (`Esc` to unlock).
-- **W / A / S / D** or **Arrow Keys:** Move.
-- **Shift:** Sprint.
-- **HUD:** Real-time FPS, draw calls, triangles, enemy grid dimensions, ground size, and per-LOD instance counts.
+- **Desktop:** Click scene to lock pointer for first-person look, `WASD` / Arrow keys to move, `Shift` to sprint, `Esc` to unlock.
+- **Mobile / Touch:** Landscape + fullscreen gate (`MobileGate`), virtual analog left thumbstick (`VirtualJoystick`), right-half touch drag to look (`TouchLookPad`), orchestrated by `MobileControls`. Mobile presets: `30` enemies per type by default (`mobileDefault`), up to `300` per type (`mobileMax`).
+- **HUD:** Real-time FPS, draw calls, triangles, enemy grid dimensions (`cols × rows`), ground size, and per-LOD instance counts (`LOD0` … `LOD3+`).
 
 ---
 
@@ -57,28 +60,37 @@ A high-performance **Three.js (WebGL2)** crowd rendering demo showcasing **Skinn
 ├── .github/workflows/deploy.yml      # GitHub Actions build & Pages deployment
 ├── main.ts                           # Entry point
 ├── src/
-│   ├── DemoApp.ts                    # App lifecycle, render loop & session management
+│   ├── DemoApp.ts                    # App lifecycle, render loop, session management, cachedBaked session bake caching
 │   ├── config/
-│   │   └── demoConfig.ts             # Enemy definitions, LOD thresholds, AI & renderer config
+│   │   └── demoConfig.ts             # Enemy definitions, LOD thresholds, AI & renderer config (budgets, hysteresis, tiers)
 │   ├── loaders/
 │   │   └── AssetLoader.ts            # KTX2, Draco/GLTF, HDR and Web Audio loading
 │   ├── animation/
-│   │   ├── SkeletonAnimationBaker.ts # Clip baking, LOD geometry prep & bone hierarchy capture
-│   │   └── BonePoseBlender.ts        # Local-space CPU crossfades for LOD0
+│   │   ├── SkeletonAnimationBaker.ts # Clip baking at 30 FPS, LOD geometry prep, bone hierarchy capture, bindMatrix/boneInverseMatrices
+│   │   └── BonePoseBlender.ts        # Local-space CPU crossfades for LOD0 (3x4 affine hierarchy, Shepherd quat extraction, dynamic pose rows pool)
 │   ├── materials/
-│   │   └── BatchedSkinnedMaterial.ts # Specialized WebGL2 vertex/fragment shader patches
+│   │   └── BatchedSkinnedMaterial.ts # Per-LOD tiered shader patches: MeshStandard / MeshLambert / MeshBasic, bitwise texel addressing, flat vMapLayer
 │   ├── meshes/
-│   │   └── SkinnedBatchedMeshLod.ts  # Multi-tier BatchedMesh manager & SoA transforms
+│   │   ├── SkinnedBatchedMeshLod.ts  # Multi-tier BatchedMesh manager, compact slot free-lists, cascading LOD, dirtyMatrixList, addRowAlignedUpdateRanges
+│   │   └── SpatialChunkGrid.ts       # 20×20 m intrusive doubly-linked spatial grid for chunk culling & sleeping-AI broadphase (chunkAiActiveCount)
 │   ├── systems/
-│   │   ├── EnemySystem.ts            # Crowd AI, state transitions & audio triggers
-│   │   └── PlayerController.ts       # First-person movement & pointer lock
+│   │   ├── EnemySystem.ts            # Crowd AI, state machine (dance/chase/attack), lazy CPU anim progress, chunk broadphase skip
+│   │   ├── PlayerController.ts       # First-person movement & pointer lock
+│   │   ├── MobileControls.ts         # Landscape/fullscreen gate orchestration & touch input routing (gate + joystick + look pad)
+│   │   └── deviceInfo.ts             # Touch / iOS / fullscreen capability detection
 │   ├── audio/
-│   │   └── AudioPoolManager.ts       # Pooled attack sound playback
+│   │   └── AudioPoolManager.ts       # Pooled Web Audio attack SFX with voice capping & cooldown throttling
 │   ├── world/
 │   │   ├── SceneSetup.ts             # Lights, skybox, ground & hill mesh setup
-│   │   └── Terrain.ts                # Procedural hill shape & bilinear heightfield LUT
-│   └── ui/
-│       └── DemoUi.ts                 # Startup configurator & runtime stats HUD
+│   │   └── Terrain.ts                # Procedural hill shape & AABB-bounded analytical height sampler (createTerrainHeightSampler, no LUT)
+│   ├── ui/
+│   │   ├── DemoUi.ts                 # Startup configurator & runtime stats HUD (cached textContent updates)
+│   │   ├── MobileGate.ts             # Landscape / fullscreen blocker overlay for touch devices
+│   │   ├── TouchLookPad.ts           # Right-half touch drag look area
+│   │   └── VirtualJoystick.ts        # Left analog thumbstick
+│   ├── styles/
+│   │   └── demo.css                  # UI styles
+│   └── types.d.ts                    # Global type declarations
 ```
 
 ---

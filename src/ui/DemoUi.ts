@@ -1,4 +1,8 @@
-import { DEMO_CONFIG, ENEMY_DEFS } from "../config/demoConfig";
+import {
+  DEMO_CONFIG,
+  ENEMY_DEFS,
+  computeEnemyGridDimensions,
+} from "../config/demoConfig";
 
 export interface HudStats {
   fps: number;
@@ -25,6 +29,13 @@ export class DemoUi {
   private readonly restartBtn: HTMLButtonElement;
   private readonly hudHint: HTMLDivElement;
 
+  private readonly hudFpsEl: HTMLSpanElement;
+  private readonly hudCallsEl: HTMLSpanElement;
+  private readonly hudTrisEl: HTMLSpanElement;
+  private readonly hudEnemiesEl: HTMLSpanElement;
+  private readonly hudGroundEl: HTMLSpanElement;
+  private readonly lodRowsEl: HTMLDivElement;
+
   private enemiesPerType: number = DEMO_CONFIG.enemiesPerType.default;
 
   constructor(
@@ -50,7 +61,7 @@ export class DemoUi {
     const subtitle = document.createElement("div");
     subtitle.className = "startup-subtitle";
     subtitle.textContent =
-      "Single THREE.BatchedMesh • 3 Enemy Types • Baked Quaternion Skinning • Texture2DArray • Auto LOD";
+      "Per-LOD THREE.BatchedMesh • 3 Enemy Types • Baked Quaternion Skinning • Texture2DArray • Auto LOD";
 
     const sliderBlock = document.createElement("div");
     sliderBlock.className = "slider-block";
@@ -104,6 +115,31 @@ export class DemoUi {
     this.hudOverlay = document.createElement("div");
     this.hudOverlay.className = "hud-overlay hidden";
 
+    this.hudFpsEl = document.createElement("span");
+    this.hudCallsEl = document.createElement("span");
+    this.hudTrisEl = document.createElement("span");
+    this.hudEnemiesEl = document.createElement("span");
+    this.hudGroundEl = document.createElement("span");
+
+    const hudLine1 = document.createElement("div");
+    hudLine1.appendChild(document.createTextNode(""));
+    hudLine1.appendChild(this.hudFpsEl);
+    hudLine1.appendChild(document.createTextNode(" | "));
+    hudLine1.appendChild(this.hudCallsEl);
+    hudLine1.appendChild(document.createTextNode(" | "));
+    hudLine1.appendChild(this.hudTrisEl);
+    this.hudOverlay.appendChild(hudLine1);
+
+    const hudLine2 = document.createElement("div");
+    hudLine2.appendChild(document.createTextNode(""));
+    hudLine2.appendChild(this.hudEnemiesEl);
+    hudLine2.appendChild(document.createTextNode(" | "));
+    hudLine2.appendChild(this.hudGroundEl);
+    this.hudOverlay.appendChild(hudLine2);
+
+    this.lodRowsEl = document.createElement("div");
+    this.hudOverlay.appendChild(this.lodRowsEl);
+
     this.hudActions = document.createElement("div");
     this.hudActions.className = "hud-actions hidden";
 
@@ -143,17 +179,11 @@ export class DemoUi {
   }
 
   private updateSliderPreview(): void {
-    const typeCount = ENEMY_DEFS.length;
-    const total = this.enemiesPerType * typeCount;
-    const groupsPerRow = Math.max(
-      1,
-      Math.round(Math.sqrt(total) / typeCount),
-    );
-    const cols = groupsPerRow * typeCount;
-    const rows = Math.ceil(total / cols);
+    const dims = computeEnemyGridDimensions(this.enemiesPerType, ENEMY_DEFS.length, DEMO_CONFIG.grid.spacing);
+    const total = this.enemiesPerType * ENEMY_DEFS.length;
 
     this.sliderValueEl.textContent = `${this.enemiesPerType} / type (${total} total)`;
-    this.gridPreviewEl.textContent = `Grid: ${cols} cols × ${rows} rows (${groupsPerRow} triplets per row)`;
+    this.gridPreviewEl.textContent = `Grid: ${dims.cols} cols × ${dims.rows} rows (${dims.groupsPerRow} triplets per row)`;
   }
 
   public setLoading(loading: boolean, statusText = ""): void {
@@ -179,13 +209,16 @@ export class DemoUi {
   }
 
   public updateHud(stats: HudStats): void {
+    this.hudFpsEl.textContent = `FPS: ${stats.fps.toFixed(1)} | Calls: ${stats.calls} | Tris: ${stats.triangles.toLocaleString()}`;
+    this.hudCallsEl.textContent = "";
+    this.hudTrisEl.textContent = "";
+    this.hudEnemiesEl.textContent = `Enemies: ${stats.totalEnemies} (${stats.cols}×${stats.rows}) | Ground: ${stats.groundSize.toFixed(0)}×${stats.groundSize.toFixed(0)}m`;
+    this.hudGroundEl.textContent = "";
+
     const lodBreakdown = stats.lodCounts
-      .map((count, level) => `<b>LOD${level}:</b> ${count}`)
+      .map((count, level) => `LOD${level}: ${count}`)
       .join(" | ");
-    this.hudOverlay.innerHTML =
-      `<div><b>FPS:</b> ${stats.fps.toFixed(1)} | <b>Calls:</b> ${stats.calls} | <b>Tris:</b> ${stats.triangles.toLocaleString()}</div>` +
-      `<div><b>Enemies:</b> ${stats.totalEnemies} (${stats.cols}×${stats.rows}) | <b>Ground:</b> ${stats.groundSize.toFixed(0)}×${stats.groundSize.toFixed(0)}m</div>` +
-      `<div>${lodBreakdown}</div>`;
+    this.lodRowsEl.textContent = lodBreakdown;
   }
 
   public dispose(): void {
