@@ -1,5 +1,9 @@
 import * as THREE from "three";
-import { DEMO_CONFIG, ENEMY_DEFS } from "./config/demoConfig";
+import {
+  DEMO_CONFIG,
+  ENEMY_DEFS,
+  computeEnemyGridDimensions,
+} from "./config/demoConfig";
 import { loadAllDemoAssets, type LoadedAssets } from "./loaders/AssetLoader";
 import {
   bakeCombinedEnemyAnimations,
@@ -11,7 +15,7 @@ import { PlayerController } from "./systems/PlayerController";
 import { AudioPoolManager } from "./audio/AudioPoolManager";
 import { EnemySystem } from "./systems/EnemySystem";
 import { DemoUi } from "./ui/DemoUi";
-import { createHillShape } from "./world/Terrain";
+import { computeGroundSize, createHillShape } from "./world/Terrain";
 import { detectDevice } from "./systems/deviceInfo";
 import { MobileControls } from "./systems/MobileControls";
 
@@ -53,9 +57,9 @@ export class DemoApp {
 
     this.renderer = new THREE.WebGLRenderer({
       canvas: this.canvas,
-      antialias: true,
-      reversedDepthBuffer: true,
-      powerPreference: "high-performance",
+      antialias: DEMO_CONFIG.renderer.antialias,
+      reversedDepthBuffer: DEMO_CONFIG.renderer.reversedDepthBuffer,
+      powerPreference: DEMO_CONFIG.renderer.powerPreference,
     });
     // Phones gain little from 2x DPR on a 300k-triangle scene; cap lower there.
     const maxPixelRatio = this.device.isTouch
@@ -121,7 +125,10 @@ export class DemoApp {
           this.renderer,
           (done, total, label) => {
             if (token !== this.startToken || this.disposed) return;
-            this.ui.setLoading(true, `Loading ${label} (${done}/${total})`);
+            this.ui.setLoading(
+              true,
+              `${DEMO_CONFIG.ui.strings.loadingProgressLabel} ${label} (${done}/${total})`,
+            );
           },
         );
         if (token !== this.startToken || this.disposed) {
@@ -131,15 +138,15 @@ export class DemoApp {
         this.cachedAssets = loaded;
       }
 
-      this.ui.setLoading(true, DEMO_CONFIG.ui.strings.bakingStatus);
-      await new Promise<void>((resolve) =>
-        requestAnimationFrame(() => resolve()),
-      );
-      if (token !== this.startToken || this.disposed) return;
-
       const assets = this.cachedAssets;
       let baked = this.cachedBaked;
       if (!baked) {
+        this.ui.setLoading(true, DEMO_CONFIG.ui.strings.bakingStatus);
+        await new Promise<void>((resolve) =>
+          requestAnimationFrame(() => resolve()),
+        );
+        if (token !== this.startToken || this.disposed) return;
+
         baked = bakeCombinedEnemyAnimations(
           ENEMY_DEFS,
           assets.enemyGlbs,
@@ -149,18 +156,28 @@ export class DemoApp {
         this.cachedBaked = baked;
       }
 
+      const gridDims = computeEnemyGridDimensions(
+        enemiesPerType,
+        ENEMY_DEFS.length,
+        DEMO_CONFIG.grid.spacing,
+      );
+      const playerSpawnZ =
+        gridDims.gridDepth * 0.5 + DEMO_CONFIG.player.spawnPaddingFromGrid;
+      const hill = createHillShape(playerSpawnZ);
+      const groundSize = computeGroundSize(
+        gridDims.gridWidth,
+        gridDims.gridDepth,
+        hill,
+      );
+
       const batchedMesh = new SkinnedBatchedMeshLod(
         baked,
         assets.enemiesDiffuseArray,
         enemiesPerType,
         DEMO_CONFIG.grid.spacing,
         this.device.isTouch,
+        groundSize,
       );
-
-      const playerSpawnZ =
-        batchedMesh.gridInfo.gridDepth * 0.5 +
-        DEMO_CONFIG.player.spawnPaddingFromGrid;
-      const hill = createHillShape(playerSpawnZ);
 
       const sceneHandle = createDemoScene(
         this.renderer,
@@ -217,7 +234,7 @@ export class DemoApp {
       this.stopSession();
       this.ui.setLoading(
         false,
-        `Error: ${err instanceof Error ? err.message : String(err)}`,
+        `${DEMO_CONFIG.ui.strings.errorPrefix} ${err instanceof Error ? err.message : String(err)}`,
       );
     }
   }
@@ -247,7 +264,7 @@ export class DemoApp {
 
       let rawDt = (now - this.lastTime) / 1000;
       this.lastTime = now;
-      if (rawDt <= 0) rawDt = 1 / 60;
+      if (rawDt <= 0) rawDt = DEMO_CONFIG.renderer.fallbackFrameDt;
       const simDt = Math.min(rawDt, DEMO_CONFIG.animation.maxFrameDt);
 
       const {

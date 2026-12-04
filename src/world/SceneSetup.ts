@@ -3,6 +3,7 @@ import { DEMO_CONFIG } from "../config/demoConfig";
 import type { LoadedAssets } from "../loaders/AssetLoader";
 import type { GridLayoutInfo } from "../meshes/SkinnedBatchedMeshLod";
 import {
+  computeGroundSize,
   createHillGeometry,
   createTerrainHeightSampler,
   type HillShape,
@@ -57,13 +58,11 @@ export function createDemoScene(
   scene.add(dirLight);
 
   // Adaptive ground plane sized to fit both the enemy grid and the hill
-  const maxGridSpan = Math.max(gridInfo.gridWidth, gridInfo.gridDepth);
-  const minHalfFromGrid = maxGridSpan * 0.5 + DEMO_CONFIG.grid.groundMargin;
-  const minHalfFromHill =
-    Math.max(Math.abs(hill.centerX), Math.abs(hill.centerZ)) +
-    hill.radius +
-    DEMO_CONFIG.grid.hillEdgeMargin;
-  const groundSize = Math.max(minHalfFromGrid, minHalfFromHill) * 2;
+  const groundSize = computeGroundSize(
+    gridInfo.gridWidth,
+    gridInfo.gridDepth,
+    hill,
+  );
   const repeatCount = Math.max(
     1,
     groundSize * DEMO_CONFIG.grid.groundTextureRepeatPerMeter,

@@ -15,11 +15,25 @@ export type HeightSampler = (x: number, z: number) => number;
 export function createHillShape(spawnZ: number): HillShape {
   const cfg = DEMO_CONFIG.hill;
   return {
-    centerX: 0,
+    centerX: cfg.centerX,
     centerZ: spawnZ + cfg.distanceBehindSpawn,
     radius: cfg.radius,
     height: cfg.height,
   };
+}
+
+export function computeGroundSize(
+  gridWidth: number,
+  gridDepth: number,
+  hill: HillShape,
+): number {
+  const maxGridSpan = Math.max(gridWidth, gridDepth);
+  const minHalfFromGrid = maxGridSpan * 0.5 + DEMO_CONFIG.grid.groundMargin;
+  const minHalfFromHill =
+    Math.max(Math.abs(hill.centerX), Math.abs(hill.centerZ)) +
+    hill.radius +
+    DEMO_CONFIG.grid.hillEdgeMargin;
+  return Math.max(minHalfFromGrid, minHalfFromHill) * 2;
 }
 
 /**

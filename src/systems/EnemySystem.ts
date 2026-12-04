@@ -394,6 +394,10 @@ export class EnemySystem {
           // Protective fallback: pool exhausted, hard-cut
           this.isTransitioning[idx] = 0;
           this.transitionProgress[idx] = 1;
+          if (curState === STATE_DANCE && this.aiActiveFlag[idx] === 1) {
+            this.aiActiveFlag[idx] = 0;
+            chunks.setAiActive(idx, -1);
+          }
           this.mesh.writeInstanceAnim(
             idx,
             -1,
@@ -410,6 +414,10 @@ export class EnemySystem {
         const typeIdx = this.mesh.enemyType[idx];
         this.isTransitioning[idx] = 0;
         this.transitionProgress[idx] = 1;
+        if (this.state[idx] === STATE_DANCE && this.aiActiveFlag[idx] === 1) {
+          this.aiActiveFlag[idx] = 0;
+          chunks.setAiActive(idx, -1);
+        }
         this.mesh.writeInstanceAnim(
           idx,
           -1,

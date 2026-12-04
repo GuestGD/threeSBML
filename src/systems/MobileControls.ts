@@ -57,7 +57,7 @@ export class MobileControls {
       return;
     }
 
-    this.gate = new MobileGate(parent);
+    this.gate = new MobileGate(parent, this.needsFullscreen);
     this.gate.onActivate = () => this.requestFullscreen();
 
     this.joystick = new VirtualJoystick(parent);

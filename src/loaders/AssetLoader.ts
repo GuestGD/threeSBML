@@ -1,5 +1,8 @@
 import * as THREE from "three";
-import { GLTFLoader, type GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
+import {
+  GLTFLoader,
+  type GLTF,
+} from "three/examples/jsm/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
 import { KTX2Loader } from "three/examples/jsm/loaders/KTX2Loader.js";
 import { HDRLoader } from "three/examples/jsm/loaders/HDRLoader.js";
@@ -51,6 +54,11 @@ function configureKtx2Texture(
   return texture;
 }
 
+function assetLabelFromPath(path: string): string {
+  const slash = path.lastIndexOf("/");
+  return slash >= 0 ? path.slice(slash + 1) : path;
+}
+
 function disposeObjectTree(root: THREE.Object3D): void {
   root.traverse((child) => {
     const mesh = child as THREE.Mesh;
@@ -66,7 +74,10 @@ function disposeObjectTree(root: THREE.Object3D): void {
         if (!mat) continue;
         const values = Object.values(mat);
         for (let j = 0; j < values.length; j++) {
-          const val = values[j] as { isTexture?: boolean; dispose?: () => void } | null;
+          const val = values[j] as {
+            isTexture?: boolean;
+            dispose?: () => void;
+          } | null;
           if (val && val.isTexture && typeof val.dispose === "function") {
             val.dispose();
           }
@@ -100,7 +111,7 @@ export async function loadAllDemoAssets(
     DEMO_CONFIG.renderer.maxAnisotropy,
     renderer.capabilities.getMaxAnisotropy(),
   );
-  const total = 4 + ENEMY_DEFS.length * 2;
+  const total = Object.keys(SHARED_ASSETS).length + ENEMY_DEFS.length * 2;
   let completed = 0;
 
   const track = async <T>(label: string, promise: Promise<T>): Promise<T> => {
@@ -110,92 +121,112 @@ export async function loadAllDemoAssets(
     return result;
   };
 
-  try {
-    const enemyGlbs = new Map<EnemyId, GLTF>();
-    const attackSounds = new Map<EnemyId, AudioBuffer>();
+  let loadedEnemiesDiffuseArray: THREE.CompressedTexture | null = null;
+  let loadedGroundDiff: THREE.CompressedTexture | null = null;
+  let loadedGroundNorm: THREE.CompressedTexture | null = null;
+  let loadedSkyboxHdr: THREE.DataTexture | null = null;
+  const enemyGlbs = new Map<EnemyId, GLTF>();
+  const attackSounds = new Map<EnemyId, AudioBuffer>();
 
-    const [
-      enemiesDiffuseArray,
-      groundDiff,
-      groundNorm,
-      skyboxHdr,
-    ] = await Promise.all([
-      track(
-        "enemiesDiffuseArray.ktx2",
-        ktx2Loader.loadAsync(SHARED_ASSETS.enemiesDiffuseArray).then((tex) =>
-          configureKtx2Texture(tex, {
-            colorSpace: THREE.SRGBColorSpace,
-            repeat: false,
-            anisotropy: maxAnisotropy,
-          }),
-        ),
-      ),
-      track(
-        "groundDiff.ktx2",
-        ktx2Loader.loadAsync(SHARED_ASSETS.groundDiff).then((tex) =>
-          configureKtx2Texture(tex, {
-            colorSpace: THREE.SRGBColorSpace,
-            repeat: true,
-            anisotropy: maxAnisotropy,
-          }),
-        ),
-      ),
-      track(
-        "groundNorm.ktx2",
-        ktx2Loader.loadAsync(SHARED_ASSETS.groundNorm).then((tex) =>
-          configureKtx2Texture(tex, {
-            colorSpace: THREE.NoColorSpace,
-            repeat: true,
-            anisotropy: maxAnisotropy,
-          }),
-        ),
-      ),
-      track(
-        "skybox1k.hdr",
-        (hdrLoader.loadAsync(SHARED_ASSETS.skyboxHdr) as Promise<THREE.DataTexture>).then((tex) => {
-          tex.mapping = THREE.EquirectangularReflectionMapping;
-          return tex;
-        }),
-      ),
-      ...ENEMY_DEFS.map((def) =>
+  const releaseAll = (): void => {
+    loadedEnemiesDiffuseArray?.dispose();
+    loadedGroundDiff?.dispose();
+    loadedGroundNorm?.dispose();
+    loadedSkyboxHdr?.dispose();
+    loadedEnemiesDiffuseArray = null;
+    loadedGroundDiff = null;
+    loadedGroundNorm = null;
+    loadedSkyboxHdr = null;
+
+    enemyGlbs.forEach((gltf) => {
+      if (gltf.scene) {
+        disposeObjectTree(gltf.scene);
+      }
+      gltf.animations = [];
+    });
+    enemyGlbs.clear();
+    attackSounds.clear();
+  };
+
+  try {
+    const [enemiesDiffuseArray, groundDiff, groundNorm, skyboxHdr] =
+      await Promise.all([
         track(
-          `${def.id}.glb`,
-          gltfLoader.loadAsync(def.glbPath).then((gltf) => {
-            enemyGlbs.set(def.id, gltf);
-            return gltf;
-          }),
+          assetLabelFromPath(SHARED_ASSETS.enemiesDiffuseArray),
+          ktx2Loader
+            .loadAsync(SHARED_ASSETS.enemiesDiffuseArray)
+            .then((tex) => {
+              const configured = configureKtx2Texture(tex, {
+                colorSpace: THREE.SRGBColorSpace,
+                repeat: false,
+                anisotropy: maxAnisotropy,
+              });
+              loadedEnemiesDiffuseArray = configured;
+              return configured;
+            }),
         ),
-      ),
-      ...ENEMY_DEFS.map((def) =>
         track(
-          `${def.id}Attack.mp3`,
-          audioLoader.loadAsync(def.attackSoundPath).then((buf) => {
-            attackSounds.set(def.id, buf);
-            return buf;
+          assetLabelFromPath(SHARED_ASSETS.groundDiff),
+          ktx2Loader.loadAsync(SHARED_ASSETS.groundDiff).then((tex) => {
+            const configured = configureKtx2Texture(tex, {
+              colorSpace: THREE.SRGBColorSpace,
+              repeat: true,
+              anisotropy: maxAnisotropy,
+            });
+            loadedGroundDiff = configured;
+            return configured;
           }),
         ),
-      ),
-    ]);
+        track(
+          assetLabelFromPath(SHARED_ASSETS.groundNorm),
+          ktx2Loader.loadAsync(SHARED_ASSETS.groundNorm).then((tex) => {
+            const configured = configureKtx2Texture(tex, {
+              colorSpace: THREE.NoColorSpace,
+              repeat: true,
+              anisotropy: maxAnisotropy,
+            });
+            loadedGroundNorm = configured;
+            return configured;
+          }),
+        ),
+        track(
+          assetLabelFromPath(SHARED_ASSETS.skyboxHdr),
+          (
+            hdrLoader.loadAsync(
+              SHARED_ASSETS.skyboxHdr,
+            ) as Promise<THREE.DataTexture>
+          ).then((tex) => {
+            tex.mapping = THREE.EquirectangularReflectionMapping;
+            loadedSkyboxHdr = tex;
+            return tex;
+          }),
+        ),
+        ...ENEMY_DEFS.map((def) =>
+          track(
+            assetLabelFromPath(def.glbPath),
+            gltfLoader.loadAsync(def.glbPath).then((gltf) => {
+              enemyGlbs.set(def.id, gltf);
+              return gltf;
+            }),
+          ),
+        ),
+        ...ENEMY_DEFS.map((def) =>
+          track(
+            assetLabelFromPath(def.attackSoundPath),
+            audioLoader.loadAsync(def.attackSoundPath).then((buf) => {
+              attackSounds.set(def.id, buf);
+              return buf;
+            }),
+          ),
+        ),
+      ]);
 
     let disposed = false;
 
     const dispose = (): void => {
       if (disposed) return;
       disposed = true;
-
-      enemiesDiffuseArray.dispose();
-      groundDiff.dispose();
-      groundNorm.dispose();
-      skyboxHdr.dispose();
-
-      enemyGlbs.forEach((gltf) => {
-        if (gltf.scene) {
-          disposeObjectTree(gltf.scene);
-        }
-        gltf.animations = [];
-      });
-      enemyGlbs.clear();
-      attackSounds.clear();
+      releaseAll();
     };
 
     return {
@@ -207,6 +238,9 @@ export async function loadAllDemoAssets(
       attackSounds,
       dispose,
     };
+  } catch (err) {
+    releaseAll();
+    throw err;
   } finally {
     ktx2Loader.dispose();
     dracoLoader.dispose();

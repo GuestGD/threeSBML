@@ -4,14 +4,18 @@ import {
   ANIM_STATE_INDEX,
   DEMO_CONFIG,
   ENEMY_ANIM_STATES,
+  INSTANCE_DATA_TEX_MASK,
+  INSTANCE_DATA_TEX_SHIFT,
+  INSTANCE_DATA_TEX_WIDTH,
   computeEnemyGridDimensions,
 } from "../config/demoConfig";
 import {
   getLodInfluenceCount,
+  resolveLodDistances,
   type CombinedBakedAnimations,
 } from "../animation/SkeletonAnimationBaker";
 import { BonePoseBlender } from "../animation/BonePoseBlender";
-import { createBatchedSkinnedMaterial, INSTANCE_DATA_TEX_WIDTH } from "../materials/BatchedSkinnedMaterial";
+import { createBatchedSkinnedMaterial } from "../materials/BatchedSkinnedMaterial";
 import { SpatialChunkGrid } from "./SpatialChunkGrid";
 
 export interface GridLayoutInfo {
@@ -157,6 +161,7 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
   private readonly candIdx: Int32Array[] = [];
   private readonly candDistSq: Float32Array[] = [];
   private readonly candOrder: Int32Array[] = [];
+  private readonly candUseOrder: Uint8Array;
   private readonly candCount: Int32Array;
   private readonly acceptedCount: Int32Array;
   private readonly maxCompactDistSq: number;
@@ -167,6 +172,7 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
     enemiesPerType: number,
     spacing: number,
     isTouch: boolean,
+    minWorldSize = 0,
   ) {
     super();
 
@@ -179,7 +185,12 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
     const { cols, rows, gridWidth, gridDepth } = gridDims;
     this.gridInfo = { cols, rows, gridWidth, gridDepth, totalEnemies };
 
-    this.chunks = new SpatialChunkGrid(totalEnemies, gridWidth, gridDepth);
+    this.chunks = new SpatialChunkGrid(
+      totalEnemies,
+      gridWidth,
+      gridDepth,
+      minWorldSize,
+    );
 
     let maxLod = 1;
     for (let t = 0; t < typeCount; t++) {
@@ -187,16 +198,21 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
     }
     this.bgLod = maxLod - 1;
 
-    this.candCount = new Int32Array(maxLod);
-    this.acceptedCount = new Int32Array(maxLod);
-    this.compactHasDirtyRows = new Uint8Array(maxLod);
+    this.candUseOrder = new Uint8Array(Math.max(1, this.bgLod));
+    this.candCount = new Int32Array(Math.max(1, this.bgLod));
+    this.acceptedCount = new Int32Array(Math.max(1, this.bgLod));
+    this.compactHasDirtyRows = new Uint8Array(Math.max(1, this.bgLod));
     this.crossfadeByLod = new Uint8Array(maxLod);
 
     this.lodDistSqByType = [];
     for (let t = 0; t < typeCount; t++) {
-      const distSq = new Float32Array(baked.rigs[t].lodDistances.length);
+      const resolved = resolveLodDistances(
+        baked.rigs[t].def.lodDistances,
+        maxLod,
+      );
+      const distSq = new Float32Array(resolved.length);
       for (let l = 0; l < distSq.length; l++) {
-        const d = baked.rigs[t].lodDistances[l];
+        const d = resolved[l];
         distSq[l] = d * d;
       }
       this.lodDistSqByType.push(distSq);
@@ -210,7 +226,10 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
         const lastIdx = Math.min(this.bgLod - 1, thresholds.length - 1);
         maxThreshold = Math.max(maxThreshold, thresholds[lastIdx]);
       }
-      const hysteresis = Math.max(0.05, DEMO_CONFIG.lod.hysteresisFactor);
+      const hysteresis = Math.max(
+        DEMO_CONFIG.lod.minHysteresisFactor,
+        DEMO_CONFIG.lod.hysteresisFactor,
+      );
       maxCompactDistSq = maxThreshold / hysteresis + 1;
     }
     this.maxCompactDistSq = maxCompactDistSq;
@@ -349,6 +368,13 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
       this.add(mesh);
 
       if (isCompact) {
+        if (useDynamicPose && poseBlender.rowCount < capacity) {
+          console.warn(
+            `[SkinnedBatchedMeshLod] dynamicPoseRows (${poseBlender.rowCount}) is smaller ` +
+              `than LOD${lod} crossfade budget (${capacity}); excess transitions will hard-cut.`,
+          );
+        }
+
         this.compactCapacity.push(capacity);
         this.compactInstanceDataArray.push(dataArray);
         this.compactInstanceDataTexture.push(instTex);
@@ -363,6 +389,10 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
           mesh.addInstance(defaultGeomId);
           mesh.setVisibleAt(s, false);
         }
+
+        this.candIdx.push(new Int32Array(totalEnemies));
+        this.candDistSq.push(new Float32Array(totalEnemies));
+        this.candOrder.push(new Int32Array(totalEnemies));
       } else {
         this.bgInstanceDataArray = dataArray;
         this.bgInstanceDataTexture = instTex;
@@ -468,8 +498,8 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
   }
 
   private markCompactAnimTexelDirty(lod: number, slot: number): void {
-    const row = slot >>> 8;
-    const col = slot & 255;
+    const row = slot >>> INSTANCE_DATA_TEX_SHIFT;
+    const col = slot & INSTANCE_DATA_TEX_MASK;
     const minCols = this.compactRowMinCol[lod];
     const maxCols = this.compactRowMaxCol[lod];
     if (col < minCols[row]) minCols[row] = col;
@@ -478,8 +508,8 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
   }
 
   private markBgAnimTexelDirty(enemyId: number): void {
-    const row = enemyId >>> 8;
-    const col = enemyId & 255;
+    const row = enemyId >>> INSTANCE_DATA_TEX_SHIFT;
+    const col = enemyId & INSTANCE_DATA_TEX_MASK;
     if (col < this.bgRowMinCol[row]) this.bgRowMinCol[row] = col;
     if (col > this.bgRowMaxCol[row]) this.bgRowMaxCol[row] = col;
     this.bgHasDirtyRows = true;
@@ -522,7 +552,9 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
     if (d > 0) this.elapsed += d;
     this.timeUniform.value = this.elapsed;
     if (this.instanceTexturePrimed) {
-      this.compactInstanceDataTexture.forEach((t) => t.clearUpdateRanges());
+      for (let lod = 0; lod < this.compactInstanceDataTexture.length; lod++) {
+        this.compactInstanceDataTexture[lod].clearUpdateRanges();
+      }
       this.bgInstanceDataTexture.clearUpdateRanges();
     }
   }
@@ -665,10 +697,15 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
     const budgets = this.compactCapacity;
     const bgLod = this.bgLod;
     const maxCompactDistSq = this.maxCompactDistSq;
-    const hysteresisFactor = DEMO_CONFIG.lod.hysteresisFactor;
+    const hysteresisFactor = Math.max(
+      DEMO_CONFIG.lod.minHysteresisFactor,
+      DEMO_CONFIG.lod.hysteresisFactor,
+    );
+    const minChunkY = DEMO_CONFIG.lod.chunkMinY;
     const maxChunkY = DEMO_CONFIG.hill.height + DEMO_CONFIG.lod.maxEnemyHeightMargin;
 
     this.candCount.fill(0);
+    this.candUseOrder.fill(0);
 
     for (let c = 0; c < this.chunks.chunkCount; c++) {
       const head = this.chunks.chunkHead[c];
@@ -677,7 +714,7 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
         continue;
       }
 
-      this._chunkBox.min.set(this.chunks.chunkMinX[c], -1, this.chunks.chunkMinZ[c]);
+      this._chunkBox.min.set(this.chunks.chunkMinX[c], minChunkY, this.chunks.chunkMinZ[c]);
       this._chunkBox.max.set(this.chunks.chunkMaxX[c], maxChunkY, this.chunks.chunkMaxZ[c]);
       const inFrustum = this._frustum.intersectsBox(this._chunkBox);
       const chunkDistSq = this.chunks.distSqToChunk(c, cx, cz);
@@ -775,10 +812,11 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
     for (let lod = 0; lod < bgLod; lod++) {
       const count = this.candCount[lod];
       const budget = budgets[lod] ?? this.totalEnemies;
-      const order = this.candOrder[lod];
-      for (let k = 0; k < count; k++) order[k] = k;
 
       if (count > budget) {
+        const order = this.candOrder[lod];
+        for (let k = 0; k < count; k++) order[k] = k;
+        this.candUseOrder[lod] = 1;
         partitionNearestIndices(order, this.candDistSq[lod], count, budget);
         for (let k = budget; k < count; k++) {
           const idx = this.candIdx[lod][order[k]];
@@ -802,14 +840,19 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
             if (this.bgMatrixDirty[idx] === 1) this.queueMatrixSync(idx);
           }
         }
+      } else {
+        this.candUseOrder[lod] = 0;
       }
       this.acceptedCount[lod] = Math.min(count, budget);
     }
 
     // --- Шаг 3 — Фаза A: освободить старые слоты у переходящих на другой LOD ---
     for (let lod = 0; lod < bgLod; lod++) {
+      const useOrder = this.candUseOrder[lod] === 1;
+      const order = this.candOrder[lod];
+      const indices = this.candIdx[lod];
       for (let k = 0; k < this.acceptedCount[lod]; k++) {
-        const idx = this.candIdx[lod][this.candOrder[lod][k]];
+        const idx = indices[useOrder ? order[k] : k];
         const curLod = this.currentLod[idx];
         if (curLod !== lod && curLod < bgLod) {
           const oldSlot = this.assignedSlot[idx];
@@ -826,8 +869,11 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
 
     // --- Шаг 4 — Фаза B: выдать новые слоты + setGeometryIdAt ---
     for (let lod = 0; lod < bgLod; lod++) {
+      const useOrder = this.candUseOrder[lod] === 1;
+      const order = this.candOrder[lod];
+      const indices = this.candIdx[lod];
       for (let k = 0; k < this.acceptedCount[lod]; k++) {
-        const idx = this.candIdx[lod][this.candOrder[lod][k]];
+        const idx = indices[useOrder ? order[k] : k];
         if (this.currentLod[idx] === lod) continue;
 
         this.setBgVisible(idx, false);

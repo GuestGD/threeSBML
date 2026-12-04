@@ -40,7 +40,10 @@ export class PlayerController {
     /** Desktop-only: touch devices use the look pad instead of pointer lock. */
     private readonly pointerLockEnabled: boolean = true,
   ) {
-    this.halfBound = Math.max(4, groundSize * 0.5 - DEMO_CONFIG.player.boundaryPadding);
+    this.halfBound = Math.max(
+      DEMO_CONFIG.player.minHalfBound,
+      groundSize * 0.5 - DEMO_CONFIG.player.boundaryPadding,
+    );
 
     this.camera.rotation.order = "YXZ";
     this.camera.position.set(

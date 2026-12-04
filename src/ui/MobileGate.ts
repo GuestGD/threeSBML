@@ -1,3 +1,5 @@
+import { DEMO_CONFIG } from "../config/demoConfig";
+
 export type MobileGateMode = "rotate" | "fullscreen";
 
 const ICON_ROTATE = `<svg viewBox="0 0 64 64" aria-hidden="true">
@@ -13,25 +15,6 @@ const ICON_FULLSCREEN = `<svg viewBox="0 0 64 64" aria-hidden="true">
   <path d="M12 40v10a2 2 0 0 0 2 2h10" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
   <path d="M52 40v10a2 2 0 0 1-2 2H40" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
 </svg>`;
-
-interface GateText {
-  title: string;
-  text: string;
-  hint: string;
-}
-
-const MODE_TEXT: Record<MobileGateMode, GateText> = {
-  rotate: {
-    title: "Rotate your device",
-    text: "This demo is played in landscape orientation.",
-    hint: "Tap to enter fullscreen",
-  },
-  fullscreen: {
-    title: "Fullscreen required",
-    text: "The game is paused while the browser UI is visible.",
-    hint: "Tap to go fullscreen",
-  },
-};
 
 /**
  * Full-screen blocker used on touch devices. It asks for landscape orientation
@@ -49,7 +32,10 @@ export class MobileGate {
 
   public onActivate: (() => void) | null = null;
 
-  constructor(parent: HTMLElement) {
+  constructor(
+    parent: HTMLElement,
+    private readonly canRequestFullscreen = true,
+  ) {
     this.root = document.createElement("div");
     this.root.className = "mobile-gate hidden";
     this.root.setAttribute("role", "button");
@@ -84,13 +70,22 @@ export class MobileGate {
     if (this.mode === mode) return;
     this.mode = mode;
 
-    const content = MODE_TEXT[mode];
+    const strings = DEMO_CONFIG.ui.strings.mobileGate;
     this.icon.innerHTML =
       mode === "rotate" ? ICON_ROTATE : ICON_FULLSCREEN;
     this.icon.classList.toggle("is-rotating", mode === "rotate");
-    this.title.textContent = content.title;
-    this.text.textContent = content.text;
-    this.hint.textContent = content.hint;
+
+    if (mode === "rotate") {
+      this.title.textContent = strings.rotateTitle;
+      this.text.textContent = strings.rotateText;
+      this.hint.textContent = this.canRequestFullscreen
+        ? strings.rotateHintFullscreen
+        : strings.rotateHintBrowser;
+    } else {
+      this.title.textContent = strings.fullscreenTitle;
+      this.text.textContent = strings.fullscreenText;
+      this.hint.textContent = strings.fullscreenHint;
+    }
   }
 
   public setVisible(visible: boolean): void {

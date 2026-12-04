@@ -1,7 +1,12 @@
 import * as THREE from "three";
-import type { LodMaterialTier } from "../config/demoConfig";
+import {
+  INSTANCE_DATA_TEX_MASK,
+  INSTANCE_DATA_TEX_SHIFT,
+  INSTANCE_DATA_TEX_WIDTH,
+  type LodMaterialTier,
+} from "../config/demoConfig";
 
-export const INSTANCE_DATA_TEX_WIDTH = 256;
+export { INSTANCE_DATA_TEX_WIDTH };
 
 export interface BatchedSkinnedMaterialOptions {
   boneTexture: THREE.DataTexture;
@@ -139,7 +144,7 @@ void fetchBone(int boneIndex, int row, out vec4 q, out vec3 t) {
 #ifdef USE_BATCHING
   vec4 g_inst = texelFetch(
     instanceDataTexture,
-    ivec2(g_instId & 255, g_instId >> 8),
+    ivec2(g_instId & ${INSTANCE_DATA_TEX_MASK}, g_instId >> ${INSTANCE_DATA_TEX_SHIFT}),
     0
   );
 
@@ -194,7 +199,7 @@ void fetchBone(int boneIndex, int row, out vec4 q, out vec3 t) {
 #ifdef USE_BATCHING
   vec4 g_inst = texelFetch(
     instanceDataTexture,
-    ivec2(g_instId & 255, g_instId >> 8),
+    ivec2(g_instId & ${INSTANCE_DATA_TEX_MASK}, g_instId >> ${INSTANCE_DATA_TEX_SHIFT}),
     0
   );
 
@@ -202,7 +207,12 @@ void fetchBone(int boneIndex, int row, out vec4 q, out vec3 t) {
   float g_prog = max(0.0, uTime - g_inst.y) / max(g_desc.z, 1e-5);
   g_prog = mix(clamp(g_prog, 0.0, 1.0), fract(g_prog), g_desc.w);
   int g_frame = int(g_desc.x + 0.5) + int(floor(g_prog * g_desc.y));
-  int g_row = g_frame;
+
+  #ifdef USE_DYNAMIC_POSE
+    int g_row = g_inst.x >= -0.5 ? int(g_inst.x + 0.5) : g_frame;
+  #else
+    int g_row = g_frame;
+  #endif
 
   vMapLayer = int(g_inst.w + 0.5);
 

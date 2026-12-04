@@ -12,6 +12,21 @@ export const ANIM_STATE_INDEX: Readonly<Record<EnemyAnimState, number>> = {
   attack: 2,
 };
 
+export const ANIM_STATE_LOOP: Readonly<Record<EnemyAnimState, boolean>> = {
+  dance: true,
+  chase: true,
+  attack: false,
+};
+
+export const INSTANCE_DATA_TEX_WIDTH = 256;
+if ((INSTANCE_DATA_TEX_WIDTH & (INSTANCE_DATA_TEX_WIDTH - 1)) !== 0) {
+  throw new Error(
+    `INSTANCE_DATA_TEX_WIDTH must be a power of 2, got ${INSTANCE_DATA_TEX_WIDTH}`,
+  );
+}
+export const INSTANCE_DATA_TEX_SHIFT = Math.log2(INSTANCE_DATA_TEX_WIDTH);
+export const INSTANCE_DATA_TEX_MASK = INSTANCE_DATA_TEX_WIDTH - 1;
+
 export type LodMaterialTier = "standard" | "lambert" | "basic";
 
 export interface LodTierConfig {
@@ -155,9 +170,9 @@ export const DEMO_CONFIG = {
     default: 100,
     step: 10,
     /** Preset used on touch devices: phones cannot carry the desktop crowd. */
-    mobileDefault: 30,
+    mobileDefault: 50,
     /** Upper bound offered by the slider on touch devices. */
-    mobileMax: 300,
+    mobileMax: 10000,
   },
   animation: {
     bakeFps: 30,
@@ -189,6 +204,8 @@ export const DEMO_CONFIG = {
     groundNormalScale: 1.2,
   },
   hill: {
+    /** X offset of the hill center, in meters */
+    centerX: 0,
     /** Height of the vantage hill behind the player spawn, in meters */
     height: 10,
     /** Base radius of the hill, in meters */
@@ -226,6 +243,7 @@ export const DEMO_CONFIG = {
     initialPitch: -0.05,
     pitchClampMargin: 0.05,
     boundaryPadding: 2.0,
+    minHalfBound: 4.0,
     keys: {
       forward: ["KeyW", "ArrowUp"] as readonly string[],
       backward: ["KeyS", "ArrowDown"] as readonly string[],
@@ -262,21 +280,29 @@ export const DEMO_CONFIG = {
     voiceVolumeRange: 0.25,
   },
   renderer: {
+    antialias: true,
+    reversedDepthBuffer: true,
+    powerPreference: "high-performance" as WebGLPowerPreference,
     fov: 60,
     near: 0.1,
-    far: 1200,
+    far: 1000,
     toneMappingExposure: 1.0,
-    maxPixelRatioDesktop: 2,
+    maxPixelRatioDesktop: 1,
     maxPixelRatioMobile: 1.5,
     maxAnisotropy: 8,
+    fallbackFrameDt: 1 / 60,
   },
   lod: {
     /** Size of spatial chunk in meters (culling + AI broadphase) */
     chunkSize: 20,
+    /** Minimum Y of spatial chunk AABB, in meters */
+    chunkMinY: -1,
     /** Height margin above the hill when building chunk AABB, in meters */
     maxEnemyHeightMargin: 6,
     /** Bonus (multiplier < 1) to distSq for enemies already at <= current LOD to prevent flickering */
     hysteresisFactor: 0.82,
+    /** Safety lower bound for hysteresisFactor */
+    minHysteresisFactor: 0.05,
     /** Declarative description of LOD levels (last applies to all higher levels) */
     tiers: [
       {
@@ -327,10 +353,33 @@ export const DEMO_CONFIG = {
       loadingButton: "LOADING...",
       menuButton: "Menu / Change Count",
       loadingAssetsStatus: "Loading assets...",
+      loadingProgressLabel: "Loading",
       bakingStatus: "Baking skeletal animations...",
+      errorPrefix: "Error:",
       touchHint: "Left stick to move • Drag the right side to look",
       desktopHint:
         "Click scene to lock mouse • WASD / Arrows to move • Shift to sprint • Esc to unlock",
+      sliderUnitLabel: "/ type",
+      sliderTotalLabel: "total",
+      gridPrefix: "Grid:",
+      gridColsLabel: "cols",
+      gridRowsLabel: "rows",
+      gridGroupsPerRowLabel: "groups per row",
+      hudFpsLabel: "FPS",
+      hudCallsLabel: "Calls",
+      hudTrisLabel: "Tris",
+      hudEnemiesLabel: "Enemies",
+      hudGroundLabel: "Ground",
+      hudLodPrefix: "LOD",
+      mobileGate: {
+        rotateTitle: "Rotate your device",
+        rotateText: "This demo is played in landscape orientation.",
+        rotateHintFullscreen: "Tap to enter fullscreen",
+        rotateHintBrowser: "Rotate your screen to continue",
+        fullscreenTitle: "Fullscreen required",
+        fullscreenText: "The game is paused while the browser UI is visible.",
+        fullscreenHint: "Tap to go fullscreen",
+      },
     },
   },
 } as const;

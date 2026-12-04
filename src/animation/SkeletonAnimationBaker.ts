@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import type { GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import {
+  ANIM_STATE_LOOP,
   DEMO_CONFIG,
   ENEMY_ANIM_STATES,
   type EnemyAnimState,
@@ -78,6 +79,8 @@ const _invMat = new THREE.Matrix4();
 function findMatchingClip(
   clips: THREE.AnimationClip[],
   aliases: readonly string[],
+  stateLabel: EnemyAnimState,
+  glbPath: string,
 ): THREE.AnimationClip | null {
   for (let a = 0; a < aliases.length; a++) {
     const alias = aliases[a].toLowerCase();
@@ -89,7 +92,14 @@ function findMatchingClip(
     const partial = clips.find((c) => c.name.toLowerCase().includes(alias));
     if (partial) return partial;
   }
-  return clips[0] ?? null;
+  const fallback = clips[0] ?? null;
+  if (fallback) {
+    console.warn(
+      `[SkeletonAnimationBaker] No clip matched aliases [${aliases.join(", ")}] ` +
+        `for state "${stateLabel}" in "${glbPath}"; falling back to "${fallback.name}".`,
+    );
+  }
+  return fallback;
 }
 
 interface BoneRestPose {
@@ -189,7 +199,7 @@ export function getLodInfluenceCount(lodIndex: number): BoneInfluenceCount {
  * Produces exactly `lodCount - 1` strictly increasing distance thresholds.
  * Configured values are used first; missing ones are extrapolated.
  */
-function resolveLodDistances(
+export function resolveLodDistances(
   configured: readonly number[],
   lodCount: number,
 ): number[] {
@@ -469,8 +479,17 @@ function prepareLodGeometry(
       uvArr[i * 2 + 1] = uvAttr.getY(i);
     }
   }
-  const srcIndex = geo.getAttribute("skinIndex") as THREE.BufferAttribute;
-  const srcWeight = geo.getAttribute("skinWeight") as THREE.BufferAttribute;
+  const srcIndex = geo.getAttribute("skinIndex") as
+    | THREE.BufferAttribute
+    | undefined;
+  const srcWeight = geo.getAttribute("skinWeight") as
+    | THREE.BufferAttribute
+    | undefined;
+  if (!srcIndex || !srcWeight) {
+    throw new Error(
+      `[SkeletonAnimationBaker] Mesh "${sourceMesh.name || "(unnamed)"}" is missing skinIndex or skinWeight attributes.`,
+    );
+  }
   const outIndex = new Float32Array(vertCount * 4);
   const outWeight = new Float32Array(vertCount * 4);
 
@@ -702,7 +721,12 @@ export function bakeCombinedEnemyAnimations(
     const rigClips: TempClipEntry[] = [];
     for (let s = 0; s < ENEMY_ANIM_STATES.length; s++) {
       const state = ENEMY_ANIM_STATES[s];
-      const clip = findMatchingClip(glbClips, def.clipAliases[state]);
+      const clip = findMatchingClip(
+        glbClips,
+        def.clipAliases[state],
+        state,
+        def.glbPath,
+      );
       if (!clip) {
         throw new Error(
           `[SkeletonAnimationBaker] No animation clip matched "${state}" in "${def.glbPath}"`,
@@ -725,7 +749,7 @@ export function bakeCombinedEnemyAnimations(
         localData: baked.localData,
         frameCount: baked.frameCount,
         duration: baked.duration,
-        loop: state !== "attack",
+        loop: ANIM_STATE_LOOP[state],
       });
       totalFrames += baked.frameCount;
     }
