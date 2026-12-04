@@ -1,14 +1,20 @@
 import * as THREE from "three";
-import { DEMO_CONFIG, type EnemyAnimState } from "../config/demoConfig";
+import {
+  ANIM_STATE_COUNT,
+  ANIM_STATE_INDEX,
+  DEMO_CONFIG,
+  ENEMY_ANIM_STATES,
+} from "../config/demoConfig";
 import type { CombinedBakedAnimations } from "../animation/SkeletonAnimationBaker";
-import type { SkinnedBatchedMeshLod } from "../meshes/SkinnedBatchedMeshLod";
+import {
+  partitionNearestIndices,
+  type SkinnedBatchedMeshLod,
+} from "../meshes/SkinnedBatchedMeshLod";
 import type { AudioPoolManager } from "../audio/AudioPoolManager";
 
-const STATE_DANCE = 0;
-const STATE_CHASE = 1;
-const STATE_ATTACK = 2;
-
-const STATE_NAMES: readonly EnemyAnimState[] = ["dance", "chase", "attack"];
+const STATE_DANCE = ANIM_STATE_INDEX.dance;
+const STATE_CHASE = ANIM_STATE_INDEX.chase;
+const STATE_ATTACK = ANIM_STATE_INDEX.attack;
 const TWO_PI = Math.PI * 2;
 
 function rotateTowards(
@@ -36,6 +42,8 @@ export class EnemySystem {
   private readonly attackSoundPlayed: Uint8Array;
   private readonly attackRangeSq: Float32Array;
   private readonly aiActiveFlag: Uint8Array;
+  private readonly updatedFrame: Uint32Array;
+  private frameCounter = 0;
   /** Zero-GC preallocated buffers for crossfade candidate sorting. */
   private readonly blendCandidatesIdx: Int32Array;
   private readonly blendCandidatesDistSq: Float32Array;
@@ -59,6 +67,7 @@ export class EnemySystem {
     this.transitionProgress = new Float32Array(count);
     this.attackSoundPlayed = new Uint8Array(count);
     this.aiActiveFlag = new Uint8Array(count);
+    this.updatedFrame = new Uint32Array(count);
 
     const typeCount = this.baked.rigs.length;
     this.attackRangeSq = new Float32Array(typeCount);
@@ -87,7 +96,7 @@ export class EnemySystem {
         i,
         -1,
         startedAt,
-        typeIdx * 3 + STATE_DANCE,
+        typeIdx * ANIM_STATE_COUNT + STATE_DANCE,
         this.mesh.texLayer[i],
       );
       this.mesh.posY[i] = this.terrainHeight(
@@ -138,6 +147,12 @@ export class EnemySystem {
     let candidateCount = 0;
 
     const chunks = this.mesh.chunks;
+    this.frameCounter = (this.frameCounter + 1) >>> 0;
+    if (this.frameCounter === 0) {
+      this.updatedFrame.fill(0);
+      this.frameCounter = 1;
+    }
+    const frameId = this.frameCounter;
 
     for (let c = 0; c < chunks.chunkCount; c++) {
       if (chunks.chunkHead[c] === -1) continue;
@@ -146,6 +161,11 @@ export class EnemySystem {
       let i = chunks.chunkHead[c];
       while (i >= 0) {
         const next = chunks.nextInChunk[i];
+        if (this.updatedFrame[i] === frameId) {
+          i = next;
+          continue;
+        }
+        this.updatedFrame[i] = frameId;
 
         const dx = px - posX[i];
         const dz = pz - posZ[i];
@@ -155,7 +175,7 @@ export class EnemySystem {
         const typeIdx = enemyType[i];
         const attackRangeSq = this.attackRangeSq[typeIdx];
         const rig = rigs[typeIdx];
-        const clip = rig.clips[STATE_NAMES[curState]];
+        const clip = rig.clips[ENEMY_ANIM_STATES[curState]];
 
         if (curState === STATE_ATTACK && clip.duration > 0) {
           this.animProgress[i] += safeDt / clip.duration;
@@ -169,6 +189,7 @@ export class EnemySystem {
         // --- 2. State transition logic ---
         let nextState = curState;
         let restartAttack = false;
+        let moved = false;
 
         if (curState === STATE_DANCE) {
           if (distSq <= aggroSq) {
@@ -194,6 +215,7 @@ export class EnemySystem {
             posZ[i] = nextZ;
             this.mesh.posY[i] = this.terrainHeight(nextX, nextZ);
             this.mesh.markTransformDirty(i);
+            moved = true;
           }
         } else {
           const targetYaw = Math.atan2(dx, dz);
@@ -242,14 +264,14 @@ export class EnemySystem {
         }
 
         let needWrite = changed;
-        let dynamicRow = -1;
+        const dynamicRow = -1;
         let queuedForBlend = false;
 
         if (this.isTransitioning[i] === 1) {
           needWrite = true;
 
           if (this.transitionProgress[i] > 0) {
-            const prevClip = rig.clips[STATE_NAMES[this.prevState[i]]];
+            const prevClip = rig.clips[ENEMY_ANIM_STATES[this.prevState[i]]];
             if (prevClip.duration > 0) {
               this.prevAnimProgress[i] += safeDt / prevClip.duration;
             }
@@ -266,7 +288,7 @@ export class EnemySystem {
             this.transitionProgress[i] = 1;
             this.isTransitioning[i] = 0;
             needWrite = true;
-          } else if (currentLod[i] !== 0) {
+          } else if (!this.mesh.supportsCrossfade(currentLod[i])) {
             this.isTransitioning[i] = 0;
             this.transitionProgress[i] = 1;
             needWrite = true;
@@ -283,7 +305,7 @@ export class EnemySystem {
             i,
             dynamicRow,
             this.startTime[i],
-            typeIdx * 3 + this.state[i],
+            typeIdx * ANIM_STATE_COUNT + this.state[i],
             texLayer[i],
           );
         }
@@ -295,13 +317,19 @@ export class EnemySystem {
           chunks.setAiActive(i, newAiActive ? 1 : -1);
         }
 
-        chunks.move(
-          i,
-          posX[i],
-          posZ[i],
-          this.aiActiveFlag[i] === 1,
-          currentLod[i] < this.mesh.bgLod,
-        );
+        if (moved) {
+          const prevChunk = chunks.enemyChunk[i];
+          const newChunk = chunks.move(
+            i,
+            posX[i],
+            posZ[i],
+            this.aiActiveFlag[i] === 1,
+            currentLod[i] < this.mesh.bgLod,
+          );
+          if (newChunk !== prevChunk && currentLod[i] === this.mesh.bgLod) {
+            this.mesh.syncBgChunkVisibility(i, newChunk);
+          }
+        }
 
         i = next;
       }
@@ -316,11 +344,12 @@ export class EnemySystem {
       }
 
       if (candidateCount > capacity) {
-        this.blendOrder.subarray(0, candidateCount).sort((a, b) => {
-          const da = this.blendCandidatesDistSq[a];
-          const db = this.blendCandidatesDistSq[b];
-          return da - db;
-        });
+        partitionNearestIndices(
+          this.blendOrder,
+          this.blendCandidatesDistSq,
+          candidateCount,
+          capacity,
+        );
       }
 
       const blendLimit = Math.min(candidateCount, capacity);
@@ -330,8 +359,8 @@ export class EnemySystem {
         const curState = this.state[idx];
         const typeIdx = this.mesh.enemyType[idx];
         const rig = rigs[typeIdx];
-        const clip = rig.clips[STATE_NAMES[curState]];
-        const prevClip = rig.clips[STATE_NAMES[this.prevState[idx]]];
+        const clip = rig.clips[ENEMY_ANIM_STATES[curState]];
+        const prevClip = rig.clips[ENEMY_ANIM_STATES[this.prevState[idx]]];
 
         const progressIn =
           curState !== STATE_ATTACK
@@ -358,7 +387,7 @@ export class EnemySystem {
             idx,
             row,
             this.startTime[idx],
-            typeIdx * 3 + curState,
+            typeIdx * ANIM_STATE_COUNT + curState,
             this.mesh.texLayer[idx],
           );
         } else {
@@ -369,7 +398,7 @@ export class EnemySystem {
             idx,
             -1,
             this.startTime[idx],
-            typeIdx * 3 + curState,
+            typeIdx * ANIM_STATE_COUNT + curState,
             this.mesh.texLayer[idx],
           );
         }
@@ -385,7 +414,7 @@ export class EnemySystem {
           idx,
           -1,
           this.startTime[idx],
-          typeIdx * 3 + this.state[idx],
+          typeIdx * ANIM_STATE_COUNT + this.state[idx],
           this.mesh.texLayer[idx],
         );
       }

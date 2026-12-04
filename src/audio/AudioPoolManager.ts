@@ -93,8 +93,13 @@ export class AudioPoolManager {
       }
     }
 
-    voice.setPlaybackRate(0.92 + Math.random() * 0.16);
-    voice.setVolume(0.75 + Math.random() * 0.25);
+    const audioCfg = DEMO_CONFIG.audio;
+    voice.setPlaybackRate(
+      audioCfg.playbackRateMin + Math.random() * audioCfg.playbackRateRange,
+    );
+    voice.setVolume(
+      audioCfg.voiceVolumeMin + Math.random() * audioCfg.voiceVolumeRange,
+    );
     try {
       voice.play();
     } catch {

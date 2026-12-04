@@ -31,7 +31,9 @@ export class VirtualJoystick {
   constructor(parent: HTMLElement) {
     this.radius = DEMO_CONFIG.mobile.joystickRadius;
     this.deadZone = DEMO_CONFIG.mobile.joystickDeadZone;
-    this.knobRadius = Math.round(this.radius * 0.42);
+    this.knobRadius = Math.round(
+      this.radius * DEMO_CONFIG.mobile.joystickKnobRatio,
+    );
 
     this.zone = document.createElement("div");
     this.zone.className = "joystick-zone hidden";

@@ -68,8 +68,8 @@ export function createHillGeometry(
   shape: HillShape,
   groundSize: number,
   sampleHeight: HeightSampler,
-  segments = 96,
-  rings = 40,
+  segments = DEMO_CONFIG.hill.segments,
+  rings = DEMO_CONFIG.hill.rings,
 ): THREE.BufferGeometry {
   const positions: number[] = [];
   const uvs: number[] = [];

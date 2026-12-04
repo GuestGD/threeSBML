@@ -5,6 +5,7 @@ import { KTX2Loader } from "three/examples/jsm/loaders/KTX2Loader.js";
 import { HDRLoader } from "three/examples/jsm/loaders/HDRLoader.js";
 import {
   DECODER_PATHS,
+  DEMO_CONFIG,
   ENEMY_DEFS,
   SHARED_ASSETS,
   type EnemyId,
@@ -95,7 +96,10 @@ export async function loadAllDemoAssets(
 
   const audioLoader = new THREE.AudioLoader();
 
-  const maxAnisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  const maxAnisotropy = Math.min(
+    DEMO_CONFIG.renderer.maxAnisotropy,
+    renderer.capabilities.getMaxAnisotropy(),
+  );
   const total = 4 + ENEMY_DEFS.length * 2;
   let completed = 0;
 

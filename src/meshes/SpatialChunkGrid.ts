@@ -21,7 +21,7 @@ export class SpatialChunkGrid {
 
   constructor(totalEnemies: number, gridWidth: number, gridDepth: number) {
     this.chunkSize = DEMO_CONFIG.lod.chunkSize;
-    this.halfWorld = Math.max(gridWidth, gridDepth) * 0.5 + 128;
+    this.halfWorld = Math.max(gridWidth, gridDepth) * 0.5 + DEMO_CONFIG.grid.chunkBoundsPadding;
     const worldSize = this.halfWorld * 2;
     this.cols = Math.max(1, Math.ceil(worldSize / this.chunkSize));
     this.chunkCount = this.cols * this.cols;

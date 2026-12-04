@@ -58,7 +58,9 @@ export class DemoApp {
       powerPreference: "high-performance",
     });
     // Phones gain little from 2x DPR on a 300k-triangle scene; cap lower there.
-    const maxPixelRatio = this.device.isTouch ? 1.5 : 2;
+    const maxPixelRatio = this.device.isTouch
+      ? DEMO_CONFIG.renderer.maxPixelRatioMobile
+      : DEMO_CONFIG.renderer.maxPixelRatioDesktop;
     this.renderer.setPixelRatio(
       Math.min(window.devicePixelRatio || 1, maxPixelRatio),
     );
@@ -114,7 +116,7 @@ export class DemoApp {
 
     try {
       if (!this.cachedAssets) {
-        this.ui.setLoading(true, "Loading assets...");
+        this.ui.setLoading(true, DEMO_CONFIG.ui.strings.loadingAssetsStatus);
         const loaded = await loadAllDemoAssets(
           this.renderer,
           (done, total, label) => {
@@ -129,7 +131,7 @@ export class DemoApp {
         this.cachedAssets = loaded;
       }
 
-      this.ui.setLoading(true, "Baking skeletal animations...");
+      this.ui.setLoading(true, DEMO_CONFIG.ui.strings.bakingStatus);
       await new Promise<void>((resolve) =>
         requestAnimationFrame(() => resolve()),
       );
@@ -265,9 +267,10 @@ export class DemoApp {
 
       this.renderer.render(sceneHandle.scene, sceneHandle.camera);
 
+      const hudInterval = DEMO_CONFIG.ui.hudUpdateIntervalSec;
       this.frameCount++;
-      this.fpsAccum += Math.min(rawDt, 0.25);
-      if (this.fpsAccum >= 0.25) {
+      this.fpsAccum += Math.min(rawDt, hudInterval);
+      if (this.fpsAccum >= hudInterval) {
         this.currentFps = this.frameCount / this.fpsAccum;
         this.frameCount = 0;
         this.fpsAccum = 0;

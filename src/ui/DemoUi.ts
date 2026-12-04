@@ -54,14 +54,15 @@ export class DemoUi {
     const card = document.createElement("div");
     card.className = "startup-card";
 
+    const strings = DEMO_CONFIG.ui.strings;
+
     const title = document.createElement("div");
     title.className = "startup-title";
-    title.textContent = "threeSBML — Skinned BatchedMesh LOD";
+    title.textContent = strings.title;
 
     const subtitle = document.createElement("div");
     subtitle.className = "startup-subtitle";
-    subtitle.textContent =
-      "Per-LOD THREE.BatchedMesh • 3 Enemy Types • Baked Quaternion Skinning • Texture2DArray • Auto LOD";
+    subtitle.textContent = strings.subtitle;
 
     const sliderBlock = document.createElement("div");
     sliderBlock.className = "slider-block";
@@ -70,7 +71,7 @@ export class DemoUi {
     sliderHeader.className = "slider-header";
 
     const sliderLabel = document.createElement("span");
-    sliderLabel.textContent = "Enemies per type";
+    sliderLabel.textContent = strings.enemiesPerTypeLabel;
 
     this.sliderValueEl = document.createElement("span");
     this.sliderValueEl.className = "slider-value";
@@ -97,7 +98,7 @@ export class DemoUi {
     this.startBtn = document.createElement("button");
     this.startBtn.className = "start-btn";
     this.startBtn.type = "button";
-    this.startBtn.textContent = "START DEMO";
+    this.startBtn.textContent = strings.startButton;
 
     this.statusEl = document.createElement("div");
     this.statusEl.className = "startup-status";
@@ -146,14 +147,14 @@ export class DemoUi {
     this.restartBtn = document.createElement("button");
     this.restartBtn.className = "hud-btn";
     this.restartBtn.type = "button";
-    this.restartBtn.textContent = "Menu / Change Count";
+    this.restartBtn.textContent = strings.menuButton;
     this.hudActions.appendChild(this.restartBtn);
 
     this.hudHint = document.createElement("div");
     this.hudHint.className = "hud-hint hidden";
     this.hudHint.textContent = this.isTouch
-      ? "Left stick to move • Drag the right side to look"
-      : "Click scene to lock mouse • WASD / Arrows to move • Shift to sprint • Esc to unlock";
+      ? strings.touchHint
+      : strings.desktopHint;
 
     root.append(
       this.startupOverlay,
@@ -189,7 +190,9 @@ export class DemoUi {
   public setLoading(loading: boolean, statusText = ""): void {
     this.startBtn.disabled = loading;
     this.sliderInput.disabled = loading;
-    this.startBtn.textContent = loading ? "LOADING..." : "START DEMO";
+    this.startBtn.textContent = loading
+      ? DEMO_CONFIG.ui.strings.loadingButton
+      : DEMO_CONFIG.ui.strings.startButton;
     this.statusEl.textContent = statusText;
   }
 
@@ -209,11 +212,11 @@ export class DemoUi {
   }
 
   public updateHud(stats: HudStats): void {
-    this.hudFpsEl.textContent = `FPS: ${stats.fps.toFixed(1)} | Calls: ${stats.calls} | Tris: ${stats.triangles.toLocaleString()}`;
-    this.hudCallsEl.textContent = "";
-    this.hudTrisEl.textContent = "";
-    this.hudEnemiesEl.textContent = `Enemies: ${stats.totalEnemies} (${stats.cols}×${stats.rows}) | Ground: ${stats.groundSize.toFixed(0)}×${stats.groundSize.toFixed(0)}m`;
-    this.hudGroundEl.textContent = "";
+    this.hudFpsEl.textContent = `FPS: ${stats.fps.toFixed(1)}`;
+    this.hudCallsEl.textContent = `Calls: ${stats.calls}`;
+    this.hudTrisEl.textContent = `Tris: ${stats.triangles.toLocaleString()}`;
+    this.hudEnemiesEl.textContent = `Enemies: ${stats.totalEnemies} (${stats.cols}×${stats.rows})`;
+    this.hudGroundEl.textContent = `Ground: ${stats.groundSize.toFixed(0)}×${stats.groundSize.toFixed(0)}m`;
 
     const lodBreakdown = stats.lodCounts
       .map((count, level) => `LOD${level}: ${count}`)

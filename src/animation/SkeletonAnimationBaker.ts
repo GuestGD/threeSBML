@@ -1,9 +1,11 @@
 import * as THREE from "three";
 import type { GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
-import type {
-  EnemyAnimState,
-  EnemyDef,
-  EnemyId,
+import {
+  DEMO_CONFIG,
+  ENEMY_ANIM_STATES,
+  type EnemyAnimState,
+  type EnemyDef,
+  type EnemyId,
 } from "../config/demoConfig";
 
 export interface BakedClipInfo {
@@ -57,7 +59,7 @@ export interface CombinedBakedAnimations {
 
 export const LOCAL_BONE_STRIDE = 10; // quat(4) + pos(3) + scale(3)
 
-const ANIM_STATES: readonly EnemyAnimState[] = ["dance", "chase", "attack"];
+
 
 const _tempMat = new THREE.Matrix4();
 const _tempPos = new THREE.Vector3();
@@ -178,9 +180,9 @@ type BoneInfluenceCount = 1 | 2 | 4;
  * bone influences for more distant ones. Works for any LOD count.
  */
 export function getLodInfluenceCount(lodIndex: number): BoneInfluenceCount {
-  if (lodIndex === 0) return 4;
-  if (lodIndex === 1) return 2;
-  return 1;
+  const tiers = DEMO_CONFIG.lod.tiers;
+  const tier = tiers[Math.min(lodIndex, tiers.length - 1)];
+  return tier ? tier.influences : 1;
 }
 
 /**
@@ -215,22 +217,21 @@ function resolveLodDistances(
   return distances;
 }
 
-const JOINT_SCALE_EPSILON = 1e-3;
-
 function assertUnitJointScale(
   scale: THREE.Vector3,
   clipName: string,
   frame: number,
   boneName: string,
 ): void {
+  const eps = DEMO_CONFIG.animation.jointScaleEpsilon;
   const finite =
     Number.isFinite(scale.x) &&
     Number.isFinite(scale.y) &&
     Number.isFinite(scale.z);
   const nearUnit =
-    Math.abs(scale.x - 1) <= JOINT_SCALE_EPSILON &&
-    Math.abs(scale.y - 1) <= JOINT_SCALE_EPSILON &&
-    Math.abs(scale.z - 1) <= JOINT_SCALE_EPSILON;
+    Math.abs(scale.x - 1) <= eps &&
+    Math.abs(scale.y - 1) <= eps &&
+    Math.abs(scale.z - 1) <= eps;
 
   if (finite && nearUnit) return;
 
@@ -541,7 +542,7 @@ function prepareLodGeometry(
   if (geo.boundingBox) {
     // Expand bounds generously to cover animated poses without frustum flicker
     const size = geo.boundingBox.getSize(_tempPos);
-    const pad = Math.max(size.x, size.y, size.z) * 0.5;
+    const pad = Math.max(size.x, size.y, size.z) * DEMO_CONFIG.animation.boundsPaddingFactor;
     geo.boundingBox.expandByScalar(pad);
     geo.boundingSphere = new THREE.Sphere();
     geo.boundingBox.getBoundingSphere(geo.boundingSphere);
@@ -699,8 +700,8 @@ export function bakeCombinedEnemyAnimations(
     const glbClips = gltf.animations ?? [];
 
     const rigClips: TempClipEntry[] = [];
-    for (let s = 0; s < ANIM_STATES.length; s++) {
-      const state = ANIM_STATES[s];
+    for (let s = 0; s < ENEMY_ANIM_STATES.length; s++) {
+      const state = ENEMY_ANIM_STATES[s];
       const clip = findMatchingClip(glbClips, def.clipAliases[state]);
       if (!clip) {
         throw new Error(

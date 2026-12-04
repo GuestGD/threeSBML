@@ -1,8 +1,32 @@
 export type EnemyId = "mutant" | "soldier" | "zombie";
 
-export type EnemyAnimState = "dance" | "chase" | "attack";
+export const ENEMY_ANIM_STATES = ["dance", "chase", "attack"] as const;
+
+export type EnemyAnimState = (typeof ENEMY_ANIM_STATES)[number];
+
+export const ANIM_STATE_COUNT = ENEMY_ANIM_STATES.length;
+
+export const ANIM_STATE_INDEX: Readonly<Record<EnemyAnimState, number>> = {
+  dance: 0,
+  chase: 1,
+  attack: 2,
+};
 
 export type LodMaterialTier = "standard" | "lambert" | "basic";
+
+export interface LodTierConfig {
+  /** Maximum instances for LOD on desktop (`null` = unlimited background LOD) */
+  readonly desktopBudget: number | null;
+  /** Maximum instances for LOD on touch devices (`null` = unlimited background LOD) */
+  readonly mobileBudget: number | null;
+  readonly material: LodMaterialTier;
+  readonly influences: 1 | 2 | 4;
+  readonly crossfade: boolean;
+  readonly color?: number;
+  readonly roughness?: number;
+  readonly metalness?: number;
+  readonly envMapIntensity?: number;
+}
 
 export interface GridDimensions {
   cols: number;
@@ -145,14 +169,20 @@ export const DEMO_CONFIG = {
      * bone texture. Used by the CPU pose blender for near-LOD crossfades.
      */
     dynamicPoseRows: 64,
+    /** Allowed deviation from unit scale on baked joint matrices */
+    jointScaleEpsilon: 1e-3,
+    /** Fraction of max bounding-box extent added as padding for animated poses */
+    boundsPaddingFactor: 0.5,
   },
   grid: {
     /** Distance between neighboring enemies in meters */
     spacing: 3.2,
     /** Extra walkable ground margin around the enemy square */
     groundMargin: 58,
-    /** Resolution (meters per sample) of the ground height LUT */
-    groundHeightResolution: 0.5,
+    /** Minimum margin between the vantage hill outer edge and the ground edge */
+    hillEdgeMargin: 4,
+    /** Extra padding around the spawn grid for the spatial chunk bounds, in meters */
+    chunkBoundsPadding: 128,
     /** UV repeat per meter for groundDiff / groundNorm */
     groundTextureRepeatPerMeter: 0.25,
     /** Normal map scale for ground material */
@@ -165,6 +195,27 @@ export const DEMO_CONFIG = {
     radius: 18,
     /** Distance from the player spawn to the hill center, in meters */
     distanceBehindSpawn: 24,
+    /** Radial mesh resolution of the hill */
+    segments: 96,
+    rings: 40,
+  },
+  scene: {
+    hemiLight: {
+      skyColor: 0xdbe8ff,
+      groundColor: 0x3b332b,
+      intensity: 1.1,
+    },
+    dirLight: {
+      color: 0xfff4e0,
+      intensity: 2.2,
+      position: [40, 70, 35] as readonly [number, number, number],
+    },
+    groundMaterial: {
+      roughness: 0.88,
+      metalness: 0.04,
+      hillPolygonOffsetFactor: -2,
+      hillPolygonOffsetUnits: -2,
+    },
   },
   player: {
     eyeHeight: 1.65,
@@ -172,10 +223,22 @@ export const DEMO_CONFIG = {
     sprintSpeed: 15.0,
     mouseSensitivity: 0.0022,
     spawnPaddingFromGrid: 12.0,
+    initialPitch: -0.05,
+    pitchClampMargin: 0.05,
+    boundaryPadding: 2.0,
+    keys: {
+      forward: ["KeyW", "ArrowUp"] as readonly string[],
+      backward: ["KeyS", "ArrowDown"] as readonly string[],
+      left: ["KeyA", "ArrowLeft"] as readonly string[],
+      right: ["KeyD", "ArrowRight"] as readonly string[],
+      sprint: ["ShiftLeft", "ShiftRight"] as readonly string[],
+    },
   },
   mobile: {
     /** Radius of the virtual joystick base, CSS pixels. */
     joystickRadius: 74,
+    /** Knob radius relative to joystick base radius. */
+    joystickKnobRatio: 0.42,
     /** Fraction of the stick travel ignored around the center. */
     joystickDeadZone: 0.14,
     /** Camera rotation in radians per CSS pixel of touch drag. */
@@ -193,25 +256,81 @@ export const DEMO_CONFIG = {
     maxVoicesPerType: 4,
     minIntervalSec: 0.12,
     volume: 0.55,
+    playbackRateMin: 0.92,
+    playbackRateRange: 0.16,
+    voiceVolumeMin: 0.75,
+    voiceVolumeRange: 0.25,
   },
   renderer: {
     fov: 60,
     near: 0.1,
     far: 1200,
     toneMappingExposure: 1.0,
+    maxPixelRatioDesktop: 2,
+    maxPixelRatioMobile: 1.5,
+    maxAnisotropy: 8,
   },
   lod: {
-    /** Размер пространственного чанка в метрах (куллинг + AI broadphase) */
+    /** Size of spatial chunk in meters (culling + AI broadphase) */
     chunkSize: 20,
-    /** Бюджеты одновременных инстансов для [LOD0, LOD1, LOD2] на десктопе (LOD3+ = безлимитный фон) */
-    desktopBudgets: [48, 180, 900] as readonly number[],
-    /** Бюджеты одновременных инстансов для [LOD0, LOD1, LOD2] на touch-устройствах */
-    mobileBudgets: [16, 64, 320] as readonly number[],
-    /** Бонус (множитель < 1) к distSq для врагов, уже находящихся на <= текущем LOD, чтобы не мигали */
+    /** Height margin above the hill when building chunk AABB, in meters */
+    maxEnemyHeightMargin: 6,
+    /** Bonus (multiplier < 1) to distSq for enemies already at <= current LOD to prevent flickering */
     hysteresisFactor: 0.82,
-    /** Тип материала для каждого LOD-уровня (последний применяется ко всем старшим уровням) */
-    materialTiers: ["standard", "standard", "lambert", "basic"] as readonly LodMaterialTier[],
-    /** Компенсирующий множитель яркости для unlit basic-материала (LOD3+) */
-    basicLodColor: 0xc8c4be,
+    /** Declarative description of LOD levels (last applies to all higher levels) */
+    tiers: [
+      {
+        desktopBudget: 48,
+        mobileBudget: 16,
+        material: "standard",
+        influences: 4,
+        crossfade: true,
+        roughness: 0.78,
+        metalness: 0.08,
+        envMapIntensity: 0.9,
+      },
+      {
+        desktopBudget: 180,
+        mobileBudget: 64,
+        material: "standard",
+        influences: 2,
+        crossfade: false,
+        roughness: 0.78,
+        metalness: 0.08,
+        envMapIntensity: 0.9,
+      },
+      {
+        desktopBudget: 900,
+        mobileBudget: 320,
+        material: "lambert",
+        influences: 1,
+        crossfade: false,
+      },
+      {
+        desktopBudget: null,
+        mobileBudget: null,
+        material: "basic",
+        influences: 1,
+        crossfade: false,
+        color: 0xc8c4be,
+      },
+    ] as readonly LodTierConfig[],
+  },
+  ui: {
+    hudUpdateIntervalSec: 0.25,
+    strings: {
+      title: "threeSBML — Skinned BatchedMesh LOD",
+      subtitle:
+        "Per-LOD THREE.BatchedMesh • 3 Enemy Types • Baked Quaternion Skinning • Texture2DArray • Auto LOD",
+      enemiesPerTypeLabel: "Enemies per type",
+      startButton: "START DEMO",
+      loadingButton: "LOADING...",
+      menuButton: "Menu / Change Count",
+      loadingAssetsStatus: "Loading assets...",
+      bakingStatus: "Baking skeletal animations...",
+      touchHint: "Left stick to move • Drag the right side to look",
+      desktopHint:
+        "Click scene to lock mouse • WASD / Arrows to move • Shift to sprint • Esc to unlock",
+    },
   },
 } as const;

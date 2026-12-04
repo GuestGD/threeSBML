@@ -1,12 +1,12 @@
 import * as THREE from "three";
 import { DEMO_CONFIG } from "../config/demoConfig";
 
-const MAX_PITCH = Math.PI * 0.5 - 0.05;
+const MAX_PITCH = Math.PI * 0.5 - DEMO_CONFIG.player.pitchClampMargin;
 
 export class PlayerController {
   private readonly heldKeys = new Set<string>();
   private yaw = 0;
-  private pitch = -0.05;
+  private pitch: number = DEMO_CONFIG.player.initialPitch;
   private isPointerLocked = false;
   private enabled = true;
   private disposed = false;
@@ -40,7 +40,7 @@ export class PlayerController {
     /** Desktop-only: touch devices use the look pad instead of pointer lock. */
     private readonly pointerLockEnabled: boolean = true,
   ) {
-    this.halfBound = Math.max(4, groundSize * 0.5 - 2);
+    this.halfBound = Math.max(4, groundSize * 0.5 - DEMO_CONFIG.player.boundaryPadding);
 
     this.camera.rotation.order = "YXZ";
     this.camera.position.set(
@@ -136,8 +136,7 @@ export class PlayerController {
       this._move.multiplyScalar(1 / Math.sqrt(lenSq));
     }
 
-    const sprinting =
-      this.heldKeys.has("ShiftLeft") || this.heldKeys.has("ShiftRight");
+    const sprinting = this.hasAnyKey(DEMO_CONFIG.player.keys.sprint);
     const speed = sprinting
       ? DEMO_CONFIG.player.sprintSpeed
       : DEMO_CONFIG.player.walkSpeed;
@@ -163,20 +162,27 @@ export class PlayerController {
     this.camera.rotation.z = 0;
   }
 
+  private hasAnyKey(codes: readonly string[]): boolean {
+    for (let i = 0; i < codes.length; i++) {
+      if (this.heldKeys.has(codes[i])) return true;
+    }
+    return false;
+  }
+
   private isForward(): boolean {
-    return this.heldKeys.has("KeyW") || this.heldKeys.has("ArrowUp");
+    return this.hasAnyKey(DEMO_CONFIG.player.keys.forward);
   }
 
   private isBackward(): boolean {
-    return this.heldKeys.has("KeyS") || this.heldKeys.has("ArrowDown");
+    return this.hasAnyKey(DEMO_CONFIG.player.keys.backward);
   }
 
   private isLeft(): boolean {
-    return this.heldKeys.has("KeyA") || this.heldKeys.has("ArrowLeft");
+    return this.hasAnyKey(DEMO_CONFIG.player.keys.left);
   }
 
   private isRight(): boolean {
-    return this.heldKeys.has("KeyD") || this.heldKeys.has("ArrowRight");
+    return this.hasAnyKey(DEMO_CONFIG.player.keys.right);
   }
 
   private handleKeyDown(e: KeyboardEvent): void {
@@ -211,7 +217,7 @@ export class PlayerController {
     if (!this.pointerLockEnabled || !this.enabled || this.isPointerLocked) {
       return;
     }
-    this.canvas.requestPointerLock?.();
+    Promise.resolve(this.canvas.requestPointerLock?.()).catch(() => {});
   }
 
   private handleWindowBlur(): void {

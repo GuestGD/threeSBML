@@ -39,16 +39,31 @@ export function createDemoScene(
   camera.rotation.order = "YXZ";
 
   // Lighting: sky/ground ambient + directional sun light
-  const hemiLight = new THREE.HemisphereLight(0xdbe8ff, 0x3b332b, 1.1);
+  const hemiCfg = DEMO_CONFIG.scene.hemiLight;
+  const hemiLight = new THREE.HemisphereLight(
+    hemiCfg.skyColor,
+    hemiCfg.groundColor,
+    hemiCfg.intensity,
+  );
   scene.add(hemiLight);
 
-  const dirLight = new THREE.DirectionalLight(0xfff4e0, 2.2);
-  dirLight.position.set(40, 70, 35);
+  const dirCfg = DEMO_CONFIG.scene.dirLight;
+  const dirLight = new THREE.DirectionalLight(dirCfg.color, dirCfg.intensity);
+  dirLight.position.set(
+    dirCfg.position[0],
+    dirCfg.position[1],
+    dirCfg.position[2],
+  );
   scene.add(dirLight);
 
-  // Adaptive ground plane sized to fit the enemy square grid + margin
+  // Adaptive ground plane sized to fit both the enemy grid and the hill
   const maxGridSpan = Math.max(gridInfo.gridWidth, gridInfo.gridDepth);
-  const groundSize = maxGridSpan + DEMO_CONFIG.grid.groundMargin * 2;
+  const minHalfFromGrid = maxGridSpan * 0.5 + DEMO_CONFIG.grid.groundMargin;
+  const minHalfFromHill =
+    Math.max(Math.abs(hill.centerX), Math.abs(hill.centerZ)) +
+    hill.radius +
+    DEMO_CONFIG.grid.hillEdgeMargin;
+  const groundSize = Math.max(minHalfFromGrid, minHalfFromHill) * 2;
   const repeatCount = Math.max(
     1,
     groundSize * DEMO_CONFIG.grid.groundTextureRepeatPerMeter,
@@ -60,6 +75,7 @@ export function createDemoScene(
   const groundGeo = new THREE.PlaneGeometry(groundSize, groundSize, 1, 1);
   groundGeo.rotateX(-Math.PI * 0.5);
 
+  const groundMatCfg = DEMO_CONFIG.scene.groundMaterial;
   const groundMat = new THREE.MeshStandardMaterial({
     map: assets.groundDiff,
     normalMap: assets.groundNorm,
@@ -67,8 +83,8 @@ export function createDemoScene(
       DEMO_CONFIG.grid.groundNormalScale,
       DEMO_CONFIG.grid.groundNormalScale,
     ),
-    roughness: 0.88,
-    metalness: 0.04,
+    roughness: groundMatCfg.roughness,
+    metalness: groundMatCfg.metalness,
   });
 
   const groundMesh = new THREE.Mesh(groundGeo, groundMat);
@@ -82,8 +98,8 @@ export function createDemoScene(
   const hillGeo = createHillGeometry(hill, groundSize, terrainHeight);
   const hillMat = groundMat.clone();
   hillMat.polygonOffset = true;
-  hillMat.polygonOffsetFactor = -2;
-  hillMat.polygonOffsetUnits = -2;
+  hillMat.polygonOffsetFactor = groundMatCfg.hillPolygonOffsetFactor;
+  hillMat.polygonOffsetUnits = groundMatCfg.hillPolygonOffsetUnits;
   const hillMesh = new THREE.Mesh(hillGeo, hillMat);
   hillMesh.name = "demoHill";
   scene.add(hillMesh);

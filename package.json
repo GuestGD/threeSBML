@@ -11,7 +11,9 @@
   },
   "scripts": {
     "build": "vite build",
-    "typecheck": "tsc --noEmit"
+    "deploy": "npm run typecheck && git checkout dev && git push origin dev && git checkout main && git pull origin main && git merge dev --no-edit && git push origin main && git checkout dev",
+    "typecheck": "tsc --noEmit",
+    "diff": "git diff HEAD > diff.txt"
   },
   "ptd": {
     "include": [
