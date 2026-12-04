@@ -95,9 +95,24 @@ export class MobileControls {
     if (!this.enabled || !this.needsFullscreen) return;
     if (document.fullscreenElement) return;
 
+    const disableFullscreenRequirement = (): void => {
+      this.needsFullscreen = false;
+      this.gate?.setCanRequestFullscreen(false);
+      this.updateState();
+    };
+
     const target = document.documentElement;
-    const request = target.requestFullscreen?.({ navigationUI: "hide" });
-    if (!request) return;
+    let request: Promise<void> | undefined;
+    try {
+      request = target.requestFullscreen?.({ navigationUI: "hide" });
+    } catch {
+      disableFullscreenRequirement();
+      return;
+    }
+    if (!request) {
+      disableFullscreenRequirement();
+      return;
+    }
 
     request
       .then(() => {
@@ -105,8 +120,9 @@ export class MobileControls {
         this.updateState();
       })
       .catch(() => {
-        // Blocked (no user gesture, iframe policy, ...). Keep the gate visible:
-        // the next tap retries.
+        // Blocked by iframe policy / WebView / browser restriction:
+        // fall back to windowed landscape instead of soft-locking the gate.
+        disableFullscreenRequirement();
       });
   }
 

@@ -102,31 +102,125 @@ function findMatchingClip(
   return fallback;
 }
 
-interface BoneRestPose {
+interface NodeRestPose {
+  object: THREE.Object3D;
   position: THREE.Vector3;
   quaternion: THREE.Quaternion;
   scale: THREE.Vector3;
 }
 
-function captureBoneRestPose(skeleton: THREE.Skeleton): BoneRestPose[] {
-  return skeleton.bones.map((bone) => ({
-    position: bone.position.clone(),
-    quaternion: bone.quaternion.clone(),
-    scale: bone.scale.clone(),
-  }));
+function captureHierarchyRestPose(root: THREE.Object3D): NodeRestPose[] {
+  const entries: NodeRestPose[] = [];
+  root.traverse((object) => {
+    entries.push({
+      object,
+      position: object.position.clone(),
+      quaternion: object.quaternion.clone(),
+      scale: object.scale.clone(),
+    });
+  });
+  return entries;
 }
 
-function restoreBoneRestPose(
-  skeleton: THREE.Skeleton,
-  restPose: readonly BoneRestPose[],
-): void {
-  for (let i = 0; i < skeleton.bones.length; i++) {
-    const bone = skeleton.bones[i];
-    const rest = restPose[i];
-    bone.position.copy(rest.position);
-    bone.quaternion.copy(rest.quaternion);
-    bone.scale.copy(rest.scale);
+function restoreHierarchyRestPose(restPose: readonly NodeRestPose[]): void {
+  for (let i = 0; i < restPose.length; i++) {
+    const entry = restPose[i];
+    entry.object.position.copy(entry.position);
+    entry.object.quaternion.copy(entry.quaternion);
+    entry.object.scale.copy(entry.scale);
   }
+}
+
+function measureSkinnedRestVerticalBounds(
+  skinnedMesh: THREE.SkinnedMesh,
+  geometry: THREE.BufferGeometry,
+): { minY: number; maxY: number } {
+  const posAttr = geometry.getAttribute("position") as THREE.BufferAttribute;
+  const skinIdxAttr = geometry.getAttribute("skinIndex") as THREE.BufferAttribute;
+  const skinWeightAttr = geometry.getAttribute("skinWeight") as THREE.BufferAttribute;
+  const skeleton = skinnedMesh.skeleton;
+  const boneMatrices = skeleton.boneMatrices;
+
+  if (!boneMatrices) {
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (let v = 0; v < posAttr.count; v++) {
+      const y = posAttr.getY(v);
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+    if (!Number.isFinite(minY) || !Number.isFinite(maxY)) {
+      return { minY: 0, maxY: 0 };
+    }
+    return { minY, maxY };
+  }
+
+  const bonesAmount = skeleton.bones.length;
+  const useBindInverse = skinnedMesh.bindMode === THREE.DetachedBindMode;
+  const restSkinMats: THREE.Matrix4[] = new Array(bonesAmount);
+
+  for (let b = 0; b < bonesAmount; b++) {
+    _tempMat.fromArray(boneMatrices, b * 16);
+    const mat = new THREE.Matrix4();
+    if (useBindInverse) {
+      mat.multiplyMatrices(skinnedMesh.bindMatrixInverse, _tempMat);
+      mat.multiply(skinnedMesh.bindMatrix);
+    } else {
+      mat.multiplyMatrices(_tempMat, skinnedMesh.bindMatrix);
+    }
+    restSkinMats[b] = mat;
+  }
+
+  const restPos = new THREE.Vector3();
+  const tempSkinned = new THREE.Vector3();
+  let minY = Infinity;
+  let maxY = -Infinity;
+
+  for (let v = 0; v < posAttr.count; v++) {
+    restPos.set(posAttr.getX(v), posAttr.getY(v), posAttr.getZ(v));
+    let y = 0;
+
+    const w0 = skinWeightAttr.getX(v);
+    if (w0 > 0) {
+      const m = restSkinMats[Math.round(skinIdxAttr.getX(v))];
+      if (m) {
+        tempSkinned.copy(restPos).applyMatrix4(m);
+        y += tempSkinned.y * w0;
+      }
+    }
+    const w1 = skinWeightAttr.getY(v);
+    if (w1 > 0) {
+      const m = restSkinMats[Math.round(skinIdxAttr.getY(v))];
+      if (m) {
+        tempSkinned.copy(restPos).applyMatrix4(m);
+        y += tempSkinned.y * w1;
+      }
+    }
+    const w2 = skinWeightAttr.getZ(v);
+    if (w2 > 0) {
+      const m = restSkinMats[Math.round(skinIdxAttr.getZ(v))];
+      if (m) {
+        tempSkinned.copy(restPos).applyMatrix4(m);
+        y += tempSkinned.y * w2;
+      }
+    }
+    const w3 = skinWeightAttr.getW(v);
+    if (w3 > 0) {
+      const m = restSkinMats[Math.round(skinIdxAttr.getW(v))];
+      if (m) {
+        tempSkinned.copy(restPos).applyMatrix4(m);
+        y += tempSkinned.y * w3;
+      }
+    }
+
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  }
+
+  if (!Number.isFinite(minY) || !Number.isFinite(maxY)) {
+    return { minY: 0, maxY: 0 };
+  }
+  return { minY, maxY };
 }
 
 interface BoneHierarchy {
@@ -325,7 +419,7 @@ function validateLodSkeletons(
 function bakeSingleClipData(
   root: THREE.Object3D,
   skinnedMesh: THREE.SkinnedMesh,
-  boneRestPose: readonly BoneRestPose[],
+  hierarchyRestPose: readonly NodeRestPose[],
   parentBoneIndices: Int16Array,
   clip: THREE.AnimationClip,
   fps: number,
@@ -340,7 +434,7 @@ function bakeSingleClipData(
   const skeleton = skinnedMesh.skeleton;
   const bonesAmount = skeleton.bones.length;
   const bones = skeleton.bones;
-  restoreBoneRestPose(skeleton, boneRestPose);
+  restoreHierarchyRestPose(hierarchyRestPose);
   const sourceDuration = Math.max(clip.duration, 0.001);
   const safeSpeed = speed > 0 ? speed : 1;
   const duration = sourceDuration / safeSpeed;
@@ -430,7 +524,7 @@ function bakeSingleClipData(
   mixer.uncacheClip(clip);
   mixer.uncacheRoot(root);
 
-  restoreBoneRestPose(skeleton, boneRestPose);
+  restoreHierarchyRestPose(hierarchyRestPose);
   root.updateWorldMatrix(true, true);
   skeleton.update();
 
@@ -668,9 +762,10 @@ export function bakeCombinedEnemyAnimations(
     // inverse bind matrices contain scale (e.g. a 0.01 armature compensated
     // by a 100x IBM), pose() writes that scale into the bones, and clips
     // without scale tracks then bake at the wrong scale.
-    const boneRestPose = captureBoneRestPose(skeleton);
-    restoreBoneRestPose(skeleton, boneRestPose);
+    const hierarchyRestPose = captureHierarchyRestPose(root);
+    restoreHierarchyRestPose(hierarchyRestPose);
     root.updateWorldMatrix(true, true);
+    primaryMesh.updateMatrixWorld(true);
     skeleton.update();
 
     const bonesAmount = skeleton.bones.length;
@@ -699,17 +794,11 @@ export function bakeCombinedEnemyAnimations(
       lodGeometries.length,
     );
 
-    // Measure the raw height of the highest-detail LOD for uniform scaling
-    const pos0 = lodGeometries[0].getAttribute(
-      "position",
-    ) as THREE.BufferAttribute;
-    let minY = Infinity;
-    let maxY = -Infinity;
-    for (let v = 0; v < pos0.count; v++) {
-      const y = pos0.getY(v);
-      if (y < minY) minY = y;
-      if (y > maxY) maxY = y;
-    }
+    // Measure rest-pose height of LOD0 in baked skinning space for uniform scaling
+    const { minY, maxY } = measureSkinnedRestVerticalBounds(
+      primaryMesh,
+      lodGeometries[0],
+    );
     const sourceHeight = maxY - minY;
     const worldScale = sourceHeight > 1e-5 ? def.targetHeight / sourceHeight : 1;
     const footOffset = -minY * worldScale;
@@ -736,7 +825,7 @@ export function bakeCombinedEnemyAnimations(
       const baked = bakeSingleClipData(
         root,
         primaryMesh,
-        boneRestPose,
+        hierarchyRestPose,
         hierarchy.parentBoneIndices,
         clip,
         fps,

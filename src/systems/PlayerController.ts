@@ -81,14 +81,14 @@ export class PlayerController {
 
   /** Feeds the virtual joystick input; components are -1..1. */
   public setTouchMove(strafe: number, forward: number): void {
-    if (!this.enabled) return;
+    if (!this.enabled || this.disposed) return;
     this.touchStrafe = THREE.MathUtils.clamp(strafe, -1, 1);
     this.touchForward = THREE.MathUtils.clamp(forward, -1, 1);
   }
 
   /** Feeds a touch look drag in CSS pixels. */
   public applyTouchLook(dx: number, dy: number): void {
-    if (!this.enabled) return;
+    if (!this.enabled || this.disposed) return;
     const sens = DEMO_CONFIG.mobile.touchLookSensitivity;
     this.yaw -= dx * sens;
     this.pitch = THREE.MathUtils.clamp(
@@ -217,10 +217,14 @@ export class PlayerController {
   }
 
   private handleCanvasClick(): void {
-    if (!this.pointerLockEnabled || !this.enabled || this.isPointerLocked) {
+    if (!this.pointerLockEnabled || !this.enabled || this.disposed || this.isPointerLocked) {
       return;
     }
-    Promise.resolve(this.canvas.requestPointerLock?.()).catch(() => {});
+    try {
+      Promise.resolve(this.canvas.requestPointerLock?.()).catch(() => {});
+    } catch {
+      // Ignore synchronous SecurityError / sandbox rejection
+    }
   }
 
   private handleWindowBlur(): void {

@@ -125,6 +125,7 @@ export class EnemySystem {
   public update(dt: number, playerPos: THREE.Vector3): void {
     const safeDt = Math.min(dt, DEMO_CONFIG.animation.maxFrameDt);
     const px = playerPos.x;
+    const py = playerPos.y - DEMO_CONFIG.player.eyeHeight;
     const pz = playerPos.z;
 
     const aiCfg = DEMO_CONFIG.ai;
@@ -135,6 +136,7 @@ export class EnemySystem {
     const elapsed = this.mesh.elapsed;
 
     const posX = this.mesh.posX;
+    const posY = this.mesh.posY;
     const posZ = this.mesh.posZ;
     const rotY = this.mesh.rotY;
     const enemyType = this.mesh.enemyType;
@@ -168,8 +170,10 @@ export class EnemySystem {
         this.updatedFrame[i] = frameId;
 
         const dx = px - posX[i];
+        const dy = py - posY[i];
         const dz = pz - posZ[i];
-        const distSq = dx * dx + dz * dz;
+        const horizDistSq = dx * dx + dz * dz;
+        const distSq = horizDistSq + dy * dy;
 
         const curState = this.state[i];
         const typeIdx = enemyType[i];
@@ -192,7 +196,9 @@ export class EnemySystem {
         let moved = false;
 
         if (curState === STATE_DANCE) {
-          if (distSq <= aggroSq) {
+          if (distSq <= attackRangeSq) {
+            nextState = STATE_ATTACK;
+          } else if (distSq <= aggroSq) {
             nextState = STATE_CHASE;
           }
         } else if (curState === STATE_CHASE) {
@@ -200,7 +206,7 @@ export class EnemySystem {
             nextState = STATE_DANCE;
           } else if (distSq <= attackRangeSq) {
             nextState = STATE_ATTACK;
-          } else {
+          } else if (horizDistSq > 1e-6) {
             const targetYaw = Math.atan2(dx, dz);
             const newYaw = rotateTowards(rotY[i], targetYaw, turnStep);
             if (newYaw !== rotY[i]) {
@@ -208,21 +214,23 @@ export class EnemySystem {
               this.mesh.markTransformDirty(i);
             }
 
-            const invDist = 1 / Math.sqrt(distSq);
+            const invDist = 1 / Math.sqrt(horizDistSq);
             const nextX = posX[i] + dx * invDist * aiCfg.chaseSpeed * safeDt;
             const nextZ = posZ[i] + dz * invDist * aiCfg.chaseSpeed * safeDt;
             posX[i] = nextX;
             posZ[i] = nextZ;
-            this.mesh.posY[i] = this.terrainHeight(nextX, nextZ);
+            posY[i] = this.terrainHeight(nextX, nextZ);
             this.mesh.markTransformDirty(i);
             moved = true;
           }
         } else {
-          const targetYaw = Math.atan2(dx, dz);
-          const newYaw = rotateTowards(rotY[i], targetYaw, turnStep);
-          if (newYaw !== rotY[i]) {
-            rotY[i] = newYaw;
-            this.mesh.markTransformDirty(i);
+          if (horizDistSq > 1e-6) {
+            const targetYaw = Math.atan2(dx, dz);
+            const newYaw = rotateTowards(rotY[i], targetYaw, turnStep);
+            if (newYaw !== rotY[i]) {
+              rotY[i] = newYaw;
+              this.mesh.markTransformDirty(i);
+            }
           }
 
           if (

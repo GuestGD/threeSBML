@@ -37,20 +37,6 @@ export function computeGroundSize(
 }
 
 /**
- * Smooth bell-shaped height. Zero outside the radius, so the hill blends into
- * the flat ground without a visible seam.
- */
-export function hillHeightAt(shape: HillShape, x: number, z: number): number {
-  const dx = x - shape.centerX;
-  const dz = z - shape.centerZ;
-  const r = Math.sqrt(dx * dx + dz * dz);
-  if (r >= shape.radius) return 0;
-
-  const t = 1 - r / shape.radius;
-  return shape.height * t * t * (3 - 2 * t);
-}
-
-/**
  * Analytical terrain height sampler: evaluates the hill function directly
  * instead of precomputing a 1 MB LUT. Returns 0 outside the hill radius,
  * so the ground stays flat beyond it.

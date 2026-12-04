@@ -34,7 +34,7 @@ export class MobileGate {
 
   constructor(
     parent: HTMLElement,
-    private readonly canRequestFullscreen = true,
+    private canRequestFullscreen = true,
   ) {
     this.root = document.createElement("div");
     this.root.className = "mobile-gate hidden";
@@ -85,6 +85,17 @@ export class MobileGate {
       this.title.textContent = strings.fullscreenTitle;
       this.text.textContent = strings.fullscreenText;
       this.hint.textContent = strings.fullscreenHint;
+    }
+  }
+
+  public setCanRequestFullscreen(canRequest: boolean): void {
+    if (this.canRequestFullscreen === canRequest) return;
+    this.canRequestFullscreen = canRequest;
+    if (this.mode === "rotate") {
+      const strings = DEMO_CONFIG.ui.strings.mobileGate;
+      this.hint.textContent = canRequest
+        ? strings.rotateHintFullscreen
+        : strings.rotateHintBrowser;
     }
   }
 

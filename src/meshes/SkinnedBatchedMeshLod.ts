@@ -408,10 +408,6 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
           mesh.setVisibleAt(i, false);
         }
       }
-
-      this.candIdx.push(new Int32Array(totalEnemies));
-      this.candDistSq.push(new Float32Array(totalEnemies));
-      this.candOrder.push(new Int32Array(totalEnemies));
     }
 
     this.posX = new Float32Array(totalEnemies);

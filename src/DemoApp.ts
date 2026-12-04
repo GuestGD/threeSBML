@@ -112,11 +112,32 @@ export class DemoApp {
     window.addEventListener("resize", this.onResizeBound);
   }
 
+  private syncHud(fps: number): void {
+    if (!this.session) return;
+    const { batchedMesh, sceneHandle } = this.session;
+    this.ui.updateHud({
+      fps,
+      calls: this.renderer.info.render.calls,
+      triangles: this.renderer.info.render.triangles,
+      totalEnemies: batchedMesh.totalEnemies,
+      cols: batchedMesh.gridInfo.cols,
+      rows: batchedMesh.gridInfo.rows,
+      groundSize: sceneHandle.groundSize,
+      lodCounts: Array.from(batchedMesh.lodCounts),
+    });
+  }
+
   private async startSession(enemiesPerType: number): Promise<void> {
     if (this.disposed) return;
 
     this.stopSession();
     const token = ++this.startToken;
+
+    let currentBaked: CombinedBakedAnimations | null = this.cachedBaked;
+    let currentBatchedMesh: SkinnedBatchedMeshLod | null = null;
+    let currentSceneHandle: DemoSceneHandle | null = null;
+    let currentPlayerController: PlayerController | null = null;
+    let currentAudioPool: AudioPoolManager | null = null;
 
     try {
       if (!this.cachedAssets) {
@@ -155,6 +176,7 @@ export class DemoApp {
         );
         this.cachedBaked = baked;
       }
+      currentBaked = baked;
 
       const gridDims = computeEnemyGridDimensions(
         enemiesPerType,
@@ -178,6 +200,7 @@ export class DemoApp {
         this.device.isTouch,
         groundSize,
       );
+      currentBatchedMesh = batchedMesh;
 
       const sceneHandle = createDemoScene(
         this.renderer,
@@ -185,6 +208,7 @@ export class DemoApp {
         batchedMesh.gridInfo,
         hill,
       );
+      currentSceneHandle = sceneHandle;
       sceneHandle.scene.add(batchedMesh);
 
       const playerController = new PlayerController(
@@ -195,12 +219,14 @@ export class DemoApp {
         sceneHandle.terrainHeight,
         !this.device.isTouch,
       );
+      currentPlayerController = playerController;
       playerController.setEnabled(!this.paused);
 
       const audioPool = new AudioPoolManager(
         sceneHandle.camera,
         assets.attackSounds,
       );
+      currentAudioPool = audioPool;
       this.bindAudioUnlock(audioPool);
 
       const enemySystem = new EnemySystem(
@@ -227,10 +253,20 @@ export class DemoApp {
       };
 
       this.ui.showHud();
+      this.syncHud(0);
       this.mobileControls?.setGameActive(true);
       this.startLoop();
     } catch (err) {
       console.error("[DemoApp] Failed to start session:", err);
+      if (!this.session) {
+        this.unbindAudioUnlock();
+        currentPlayerController?.dispose();
+        currentAudioPool?.dispose();
+        currentBatchedMesh?.dispose();
+        currentBaked?.boneTexture.clearUpdateRanges();
+        currentSceneHandle?.dispose();
+        this.renderer.renderLists.dispose();
+      }
       this.stopSession();
       this.ui.setLoading(
         false,
@@ -252,9 +288,12 @@ export class DemoApp {
         this.session.sceneHandle.scene,
         this.session.sceneHandle.camera,
       );
+      this.syncHud(0);
       this.rafId = 0;
       return;
     }
+
+    let needsInitialHud = true;
 
     const tick = (now: number): void => {
       if (!this.session || this.disposed || this.paused) {
@@ -284,6 +323,11 @@ export class DemoApp {
 
       this.renderer.render(sceneHandle.scene, sceneHandle.camera);
 
+      if (needsInitialHud) {
+        needsInitialHud = false;
+        this.syncHud(this.currentFps);
+      }
+
       const hudInterval = DEMO_CONFIG.ui.hudUpdateIntervalSec;
       this.frameCount++;
       this.fpsAccum += Math.min(rawDt, hudInterval);
@@ -292,16 +336,7 @@ export class DemoApp {
         this.frameCount = 0;
         this.fpsAccum = 0;
 
-        this.ui.updateHud({
-          fps: this.currentFps,
-          calls: this.renderer.info.render.calls,
-          triangles: this.renderer.info.render.triangles,
-          totalEnemies: batchedMesh.totalEnemies,
-          cols: batchedMesh.gridInfo.cols,
-          rows: batchedMesh.gridInfo.rows,
-          groundSize: sceneHandle.groundSize,
-          lodCounts: Array.from(batchedMesh.lodCounts),
-        });
+        this.syncHud(this.currentFps);
       }
 
       this.rafId = requestAnimationFrame(tick);

@@ -184,7 +184,8 @@ void fetchBone(int boneIndex, int row, out vec4 q, out vec3 t) {
     skinnedPos += (rotateByQuat(gq, position) + gt) * skinWeight.w;
   #endif
 
-  objectNormal = normalize(skinnedNormal);
+  float normLenSq = dot(skinnedNormal, skinnedNormal);
+  objectNormal = normLenSq > 1e-12 ? skinnedNormal * inversesqrt(normLenSq) : objectNormal;
 #else
   vMapLayer = 0;
 #endif

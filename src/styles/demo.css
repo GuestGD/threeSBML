@@ -348,7 +348,7 @@ body,
 }
 
 /* Compact HUD on phones so it does not fight the touch controls. */
-@media (max-width: 900px) {
+@media (max-width: 900px), (hover: none) and (pointer: coarse) and (max-height: 560px) {
   .hud-overlay {
     top: max(8px, env(safe-area-inset-top));
     left: max(8px, env(safe-area-inset-left));
