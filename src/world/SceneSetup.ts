@@ -28,6 +28,7 @@ export function createDemoScene(
   const scene = new THREE.Scene();
   scene.background = assets.skyboxHdr;
   scene.environment = assets.skyboxHdr;
+  scene.environmentIntensity = DEMO_CONFIG.scene.environmentIntensity;
 
   const width = window.innerWidth;
   const height = window.innerHeight;
@@ -71,7 +72,13 @@ export function createDemoScene(
   assets.groundDiff.repeat.set(repeatCount, repeatCount);
   assets.groundNorm.repeat.set(repeatCount, repeatCount);
 
-  const groundGeo = new THREE.PlaneGeometry(groundSize, groundSize, 1, 1);
+  const groundSegments = DEMO_CONFIG.scene.groundSegments;
+  const groundGeo = new THREE.PlaneGeometry(
+    groundSize,
+    groundSize,
+    groundSegments,
+    groundSegments,
+  );
   groundGeo.rotateX(-Math.PI * 0.5);
 
   const groundMatCfg = DEMO_CONFIG.scene.groundMaterial;
@@ -87,7 +94,7 @@ export function createDemoScene(
   });
 
   const groundMesh = new THREE.Mesh(groundGeo, groundMat);
-  groundMesh.name = "demoGround";
+  groundMesh.name = DEMO_CONFIG.scene.names.groundMesh;
   groundMesh.position.set(0, 0, 0);
   scene.add(groundMesh);
 
@@ -100,7 +107,7 @@ export function createDemoScene(
   hillMat.polygonOffsetFactor = groundMatCfg.hillPolygonOffsetFactor;
   hillMat.polygonOffsetUnits = groundMatCfg.hillPolygonOffsetUnits;
   const hillMesh = new THREE.Mesh(hillGeo, hillMat);
-  hillMesh.name = "demoHill";
+  hillMesh.name = DEMO_CONFIG.scene.names.hillMesh;
   scene.add(hillMesh);
 
   const resize = (w: number, h: number): void => {

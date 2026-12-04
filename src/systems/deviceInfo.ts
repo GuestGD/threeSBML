@@ -1,3 +1,5 @@
+import { DEMO_CONFIG } from "../config/demoConfig";
+
 /** Runtime summary of the device capabilities the demo reacts to. */
 export interface DeviceInfo {
   /** Touch-first device: shows the virtual joystick and touch look pad. */
@@ -26,7 +28,8 @@ export function detectDevice(): DeviceInfo {
 
   const hasTouch = (nav.maxTouchPoints ?? 1) > 0;
   const coarsePointer =
-    window.matchMedia?.("(hover: none) and (pointer: coarse)").matches ?? false;
+    window.matchMedia?.(DEMO_CONFIG.mobile.coarsePointerMediaQuery).matches ??
+    false;
   const isTouch =
     MOBILE_UA_PATTERN.test(ua) || isIPadDesktopUa || (hasTouch && coarsePointer);
 

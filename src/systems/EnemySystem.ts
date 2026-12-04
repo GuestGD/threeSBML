@@ -72,7 +72,10 @@ export class EnemySystem {
     const typeCount = this.baked.rigs.length;
     this.attackRangeSq = new Float32Array(typeCount);
     for (let t = 0; t < typeCount; t++) {
-      const range = Math.max(0.1, this.baked.rigs[t].def.attackRange);
+      const range = Math.max(
+        DEMO_CONFIG.ai.minAttackRange,
+        this.baked.rigs[t].def.attackRange,
+      );
       this.attackRangeSq[t] = range * range;
     }
 
@@ -84,23 +87,28 @@ export class EnemySystem {
     this.blendCandidatesDistSq = new Float32Array(blendCapacity);
     this.blendOrder = new Int32Array(blendCapacity);
 
+    const initialStateKey = DEMO_CONFIG.ai.initialState;
+    const initialStateIdx = ANIM_STATE_INDEX[initialStateKey];
+    const phaseStep = DEMO_CONFIG.animation.phaseDesyncStep;
+    const minPlayDur = DEMO_CONFIG.animation.minPlaybackDurationSec;
+
     for (let i = 0; i < count; i++) {
-      this.state[i] = STATE_DANCE;
-      this.prevState[i] = STATE_DANCE;
-      const phase = (i * 0.61803398875) % 1;
+      this.state[i] = initialStateIdx;
+      this.prevState[i] = initialStateIdx;
+      const phase = (i * phaseStep) % 1;
       this.animProgress[i] = phase;
       this.prevAnimProgress[i] = phase;
 
       const typeIdx = this.mesh.enemyType[i];
-      const clip = this.baked.rigs[typeIdx].clips.dance;
-      const startedAt = -phase * Math.max(clip.duration, 1e-5);
+      const clip = this.baked.rigs[typeIdx].clips[initialStateKey];
+      const startedAt = -phase * Math.max(clip.duration, minPlayDur);
       this.startTime[i] = startedAt;
 
       this.mesh.writeInstanceAnim(
         i,
         -1,
         startedAt,
-        typeIdx * ANIM_STATE_COUNT + STATE_DANCE,
+        typeIdx * ANIM_STATE_COUNT + initialStateIdx,
         this.mesh.texLayer[i],
       );
       const y = this.terrainHeight(
@@ -121,7 +129,9 @@ export class EnemySystem {
     elapsed: number,
     clip: { duration: number; loop: boolean; frameCount: number; frameOffset: number },
   ): number {
-    const raw = (elapsed - this.startTime[i]) / Math.max(clip.duration, 1e-5);
+    const raw =
+      (elapsed - this.startTime[i]) /
+      Math.max(clip.duration, DEMO_CONFIG.animation.minPlaybackDurationSec);
     if (clip.loop) {
       const frac = raw - Math.floor(raw);
       return frac < 0 ? frac + 1 : frac;
@@ -138,7 +148,10 @@ export class EnemySystem {
     const aiCfg = DEMO_CONFIG.ai;
     const aggroSq = aiCfg.aggroRadius * aiCfg.aggroRadius;
     const deaggroSq = aiCfg.deaggroRadius * aiCfg.deaggroRadius;
-    const crossfadeDur = Math.max(0.01, DEMO_CONFIG.animation.crossfadeDuration);
+    const crossfadeDur = Math.max(
+      DEMO_CONFIG.animation.minCrossfadeDurationSec,
+      DEMO_CONFIG.animation.crossfadeDuration,
+    );
     const turnStep = aiCfg.turnSpeed * safeDt;
     const elapsed = this.mesh.elapsed;
 
@@ -213,7 +226,7 @@ export class EnemySystem {
             nextState = STATE_DANCE;
           } else if (distSq <= attackRangeSq) {
             nextState = STATE_ATTACK;
-          } else if (horizDistSq > 1e-6) {
+          } else if (horizDistSq > aiCfg.minTurnDistSq) {
             const targetYaw = Math.atan2(dx, dz);
             const newYaw = rotateTowards(rotY[i], targetYaw, turnStep);
             if (newYaw !== rotY[i]) {
@@ -231,7 +244,7 @@ export class EnemySystem {
             moved = true;
           }
         } else {
-          if (horizDistSq > 1e-6) {
+          if (horizDistSq > aiCfg.minTurnDistSq) {
             const targetYaw = Math.atan2(dx, dz);
             const newYaw = rotateTowards(rotY[i], targetYaw, turnStep);
             if (newYaw !== rotY[i]) {
@@ -248,7 +261,7 @@ export class EnemySystem {
             this.audio.playAttack(rigs[typeIdx].def.id);
           }
 
-          if (this.animProgress[i] >= 0.999) {
+          if (this.animProgress[i] >= aiCfg.attackCompleteThreshold) {
             if (distSq > deaggroSq) {
               nextState = STATE_DANCE;
             } else if (distSq <= attackRangeSq) {

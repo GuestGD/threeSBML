@@ -32,7 +32,7 @@ export class AudioPoolManager {
       this.pools.set(enemyId, {
         voices,
         cursor: 0,
-        lastPlayTime: -10,
+        lastPlayTime: -Infinity,
       });
     });
   }

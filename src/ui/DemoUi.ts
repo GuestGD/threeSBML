@@ -122,17 +122,18 @@ export class DemoUi {
     this.hudEnemiesEl = document.createElement("span");
     this.hudGroundEl = document.createElement("span");
 
+    const sep = DEMO_CONFIG.ui.hudSeparator;
     const hudLine1 = document.createElement("div");
     hudLine1.appendChild(this.hudFpsEl);
-    hudLine1.appendChild(document.createTextNode(" | "));
+    hudLine1.appendChild(document.createTextNode(sep));
     hudLine1.appendChild(this.hudCallsEl);
-    hudLine1.appendChild(document.createTextNode(" | "));
+    hudLine1.appendChild(document.createTextNode(sep));
     hudLine1.appendChild(this.hudTrisEl);
     this.hudOverlay.appendChild(hudLine1);
 
     const hudLine2 = document.createElement("div");
     hudLine2.appendChild(this.hudEnemiesEl);
-    hudLine2.appendChild(document.createTextNode(" | "));
+    hudLine2.appendChild(document.createTextNode(sep));
     hudLine2.appendChild(this.hudGroundEl);
     this.hudOverlay.appendChild(hudLine2);
 
@@ -218,18 +219,23 @@ export class DemoUi {
   }
 
   public updateHud(stats: HudStats): void {
-    const s = DEMO_CONFIG.ui.strings;
-    this.hudFpsEl.textContent = `${s.hudFpsLabel}: ${stats.fps.toFixed(1)}`;
-    this.hudCallsEl.textContent = `${s.hudCallsLabel}: ${stats.calls}`;
-    this.hudTrisEl.textContent = `${s.hudTrisLabel}: ${stats.triangles.toLocaleString()}`;
+    const ui = DEMO_CONFIG.ui;
+    const s = ui.strings;
+    const kv = ui.hudKeyValueSeparator;
+    const gridSep = ui.hudGridSeparator;
+    const groundDim = stats.groundSize.toFixed(ui.groundSizeDecimals);
+
+    this.hudFpsEl.textContent = `${s.hudFpsLabel}${kv}${stats.fps.toFixed(ui.fpsDecimals)}`;
+    this.hudCallsEl.textContent = `${s.hudCallsLabel}${kv}${stats.calls}`;
+    this.hudTrisEl.textContent = `${s.hudTrisLabel}${kv}${stats.triangles.toLocaleString()}`;
     this.hudEnemiesEl.textContent =
-      `${s.hudEnemiesLabel}: ${stats.totalEnemies} (${stats.cols}×${stats.rows})`;
+      `${s.hudEnemiesLabel}${kv}${stats.totalEnemies} (${stats.cols}${gridSep}${stats.rows})`;
     this.hudGroundEl.textContent =
-      `${s.hudGroundLabel}: ${stats.groundSize.toFixed(0)}×${stats.groundSize.toFixed(0)}m`;
+      `${s.hudGroundLabel}${kv}${groundDim}${gridSep}${groundDim}m`;
 
     const lodBreakdown = stats.lodCounts
-      .map((count, level) => `${s.hudLodPrefix}${level}: ${count}`)
-      .join(" | ");
+      .map((count, level) => `${s.hudLodPrefix}${level}${kv}${count}`)
+      .join(ui.hudSeparator);
     this.lodRowsEl.textContent = lodBreakdown;
   }
 

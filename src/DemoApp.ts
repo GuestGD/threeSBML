@@ -52,7 +52,7 @@ export class DemoApp {
 
   constructor(private readonly container: HTMLElement) {
     this.canvas = document.createElement("canvas");
-    this.canvas.className = "demo-canvas";
+    this.canvas.className = DEMO_CONFIG.scene.names.canvasClass;
     this.container.appendChild(this.canvas);
 
     this.renderer = new THREE.WebGLRenderer({
@@ -69,7 +69,7 @@ export class DemoApp {
       Math.min(window.devicePixelRatio || 1, maxPixelRatio),
     );
     this.renderer.setSize(window.innerWidth, window.innerHeight, false);
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMapping = DEMO_CONFIG.renderer.toneMapping;
     this.renderer.toneMappingExposure =
       DEMO_CONFIG.renderer.toneMappingExposure;
 

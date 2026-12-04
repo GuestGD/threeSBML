@@ -252,7 +252,10 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
         const o = (t * ANIM_STATE_COUNT + s) * 4;
         clipDesc[o + 0] = clip.frameOffset;
         clipDesc[o + 1] = Math.max(0, clip.frameCount - 1);
-        clipDesc[o + 2] = Math.max(clip.duration, 1e-5);
+        clipDesc[o + 2] = Math.max(
+          clip.duration,
+          DEMO_CONFIG.animation.minPlaybackDurationSec,
+        );
         clipDesc[o + 3] = clip.loop ? 1 : 0;
       }
     }
@@ -300,7 +303,7 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
           THREE.RGBAFormat,
           THREE.FloatType,
         );
-        instTex.name = `compactInstanceDataLod${lod}`;
+        instTex.name = `${DEMO_CONFIG.scene.names.compactInstanceTexPrefix}${lod}`;
         instTex.minFilter = THREE.NearestFilter;
         instTex.magFilter = THREE.NearestFilter;
         instTex.generateMipmaps = false;
@@ -316,7 +319,7 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
           THREE.RGBAFormat,
           THREE.FloatType,
         );
-        instTex.name = "bgInstanceDataTexture";
+        instTex.name = DEMO_CONFIG.scene.names.bgInstanceTex;
         instTex.minFilter = THREE.NearestFilter;
         instTex.magFilter = THREE.NearestFilter;
         instTex.generateMipmaps = false;
@@ -351,7 +354,7 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
       mesh.frustumCulled = false;
       mesh.perObjectFrustumCulled = false;
       mesh.sortObjects = false;
-      mesh.name = `enemyLod${lod}`;
+      mesh.name = `${DEMO_CONFIG.scene.names.batchedEnemyPrefix}${lod}`;
 
       let defaultGeomId = -1;
       for (let t = 0; t < typeCount; t++) {
@@ -430,7 +433,7 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
 
     const halfCols = (cols - 1) * 0.5;
     const halfRows = (rows - 1) * 0.5;
-    const defaultAnimDesc = ANIM_STATE_INDEX.dance;
+    const defaultAnimDesc = ANIM_STATE_INDEX[DEMO_CONFIG.ai.initialState];
 
     for (let i = 0; i < totalEnemies; i++) {
       const col = i % cols;

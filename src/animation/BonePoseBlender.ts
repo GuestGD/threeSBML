@@ -1,7 +1,10 @@
 import * as THREE from "three";
 import {
+  BONE_TEX_FLOATS_PER_BONE,
+  INVERSE_BIND_MATRIX_STRIDE,
   LOCAL_BONE_STRIDE,
-} from "./SkeletonAnimationBaker";
+  WORLD_MATRIX_STRIDE,
+} from "../config/demoConfig";
 import type {
   BakedEnemyRig,
   CombinedBakedAnimations,
@@ -50,7 +53,7 @@ export class BonePoseBlender {
     this.data = baked.boneData;
     this.texture = baked.boneTexture;
 
-    this.worldMatrices = new Float32Array(this.maxBones * 12);
+    this.worldMatrices = new Float32Array(this.maxBones * WORLD_MATRIX_STRIDE);
   }
 
   /** Resets the row allocator. Call once before updating all enemies. */
@@ -182,12 +185,12 @@ export class BonePoseBlender {
       const l12 = (yz - wxq) * lsz;
       const l22 = (1 - (xx + yy)) * lsz;
 
-      // --- World matrix = parent * local (3x4 affine, row-major) ----------
+      // --- World matrix = parent * local (3x4 affine) ---------------------
       const parent = parentIndices[bone];
-      const boneRow = bone * 12;
+      const boneRow = bone * WORLD_MATRIX_STRIDE;
 
       if (parent >= 0) {
-        const p = parent * 12;
+        const p = parent * WORLD_MATRIX_STRIDE;
         const p00 = worldMat[p + 0];
         const p10 = worldMat[p + 1];
         const p20 = worldMat[p + 2];
@@ -229,7 +232,7 @@ export class BonePoseBlender {
       }
 
       // --- Skinning matrix = world * boneInverseMatrices[bone] ------------
-      const ib = bone * 16;
+      const ib = bone * INVERSE_BIND_MATRIX_STRIDE;
       const i00 = boneInverseMatrices[ib + 0];
       const i10 = boneInverseMatrices[ib + 1];
       const i20 = boneInverseMatrices[ib + 2];
@@ -321,7 +324,7 @@ export class BonePoseBlender {
         qw /= qLen;
       }
 
-      const out = dstBase + bone * 8;
+      const out = dstBase + bone * BONE_TEX_FLOATS_PER_BONE;
       this.data[out + 0] = qx;
       this.data[out + 1] = qy;
       this.data[out + 2] = qz;

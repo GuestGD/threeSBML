@@ -1,3 +1,5 @@
+import { ACESFilmicToneMapping, type ToneMapping } from "three";
+
 export type EnemyId = "mutant" | "soldier" | "zombie";
 
 export const ENEMY_ANIM_STATES = ["dance", "chase", "attack"] as const;
@@ -26,6 +28,12 @@ if ((INSTANCE_DATA_TEX_WIDTH & (INSTANCE_DATA_TEX_WIDTH - 1)) !== 0) {
 }
 export const INSTANCE_DATA_TEX_SHIFT = Math.log2(INSTANCE_DATA_TEX_WIDTH);
 export const INSTANCE_DATA_TEX_MASK = INSTANCE_DATA_TEX_WIDTH - 1;
+
+export const LOCAL_BONE_STRIDE = 10; // quat(4) + pos(3) + scale(3)
+export const BONE_TEXELS_PER_BONE = 2;
+export const BONE_TEX_FLOATS_PER_BONE = BONE_TEXELS_PER_BONE * 4;
+export const WORLD_MATRIX_STRIDE = 12;
+export const INVERSE_BIND_MATRIX_STRIDE = 16;
 
 export type LodMaterialTier = "standard" | "lambert" | "basic";
 
@@ -177,6 +185,11 @@ export const DEMO_CONFIG = {
   animation: {
     bakeFps: 30,
     crossfadeDuration: 0.18,
+    minCrossfadeDurationSec: 0.01,
+    minClipDurationSec: 0.001,
+    minPlaybackDurationSec: 1e-5,
+    /** Golden-ratio phase offset to desynchronize initial idle loops */
+    phaseDesyncStep: 0.61803398875,
     /** Max simulation delta per frame, shared by CPU and GPU. */
     maxFrameDt: 0.05,
     /**
@@ -186,6 +199,14 @@ export const DEMO_CONFIG = {
     dynamicPoseRows: 64,
     /** Allowed deviation from unit scale on baked joint matrices */
     jointScaleEpsilon: 1e-3,
+    lodMatrixCompareEpsilon: 1e-4,
+    minSourceHeightEpsilon: 1e-5,
+    skinWeightSumEpsilon: 1e-6,
+    lodDistanceExtrapolation: {
+      fallbackBase: 16,
+      minRatio: 0.5,
+      minStep: 1,
+    },
     /** Fraction of max bounding-box extent added as padding for animated poses */
     boundsPaddingFactor: 0.5,
   },
@@ -217,6 +238,8 @@ export const DEMO_CONFIG = {
     rings: 40,
   },
   scene: {
+    environmentIntensity: 1.0,
+    groundSegments: 1,
     hemiLight: {
       skyColor: 0xdbe8ff,
       groundColor: 0x3b332b,
@@ -232,6 +255,16 @@ export const DEMO_CONFIG = {
       metalness: 0.04,
       hillPolygonOffsetFactor: -2,
       hillPolygonOffsetUnits: -2,
+    },
+    names: {
+      rootElementId: "app",
+      canvasClass: "demo-canvas",
+      groundMesh: "demoGround",
+      hillMesh: "demoHill",
+      boneTexture: "combinedBoneTexture",
+      compactInstanceTexPrefix: "compactInstanceDataLod",
+      bgInstanceTex: "bgInstanceDataTexture",
+      batchedEnemyPrefix: "enemyLod",
     },
   },
   player: {
@@ -253,6 +286,10 @@ export const DEMO_CONFIG = {
     },
   },
   mobile: {
+    requireFullscreen: true,
+    lockOrientation: "landscape" as const,
+    portraitMediaQuery: "(orientation: portrait)",
+    coarsePointerMediaQuery: "(hover: none) and (pointer: coarse)",
     /** Radius of the virtual joystick base, CSS pixels. */
     joystickRadius: 74,
     /** Knob radius relative to joystick base radius. */
@@ -263,10 +300,14 @@ export const DEMO_CONFIG = {
     touchLookSensitivity: 0.005,
   },
   ai: {
+    initialState: "dance" as EnemyAnimState,
     aggroRadius: 14.0,
     deaggroRadius: 22.0,
     chaseSpeed: 3.8,
     turnSpeed: 8.5,
+    minAttackRange: 0.1,
+    attackCompleteThreshold: 0.999,
+    minTurnDistSq: 1e-6,
     /** Normalized progress (0..1) of the attack clip when the sound plays */
     attackSoundProgress: 0.35,
   },
@@ -286,6 +327,7 @@ export const DEMO_CONFIG = {
     fov: 60,
     near: 0.1,
     far: 1000,
+    toneMapping: ACESFilmicToneMapping as ToneMapping,
     toneMappingExposure: 1.0,
     maxPixelRatioDesktop: 1,
     maxPixelRatioMobile: 1.5,
@@ -344,6 +386,11 @@ export const DEMO_CONFIG = {
   },
   ui: {
     hudUpdateIntervalSec: 0.25,
+    fpsDecimals: 1,
+    groundSizeDecimals: 0,
+    hudSeparator: " | ",
+    hudKeyValueSeparator: ": ",
+    hudGridSeparator: "×",
     strings: {
       title: "threeSBML — Skinned BatchedMesh LOD",
       subtitle:
