@@ -1,5 +1,6 @@
 import * as THREE from "three";
-import { DEMO_CONFIG, type EnemyId } from "../config/demoConfig";
+import { AUDIO_CONFIG } from "../config/audioConfig";
+import type { EnemyId } from "../config/enemiesConfig";
 
 interface PoolBucket {
   voices: THREE.Audio[];
@@ -19,9 +20,9 @@ export class AudioPoolManager {
   ) {
     this.listener = new THREE.AudioListener();
     camera.add(this.listener);
-    this.listener.setMasterVolume(DEMO_CONFIG.audio.volume);
+    this.listener.setMasterVolume(AUDIO_CONFIG.volume);
 
-    const capacity = DEMO_CONFIG.audio.maxVoicesPerType;
+    const capacity = AUDIO_CONFIG.maxVoicesPerType;
     attackSounds.forEach((buffer, enemyId) => {
       const voices: THREE.Audio[] = [];
       for (let i = 0; i < capacity; i++) {
@@ -61,7 +62,7 @@ export class AudioPoolManager {
     const bucket = this.pools.get(enemyId);
     if (!bucket || bucket.voices.length === 0) return;
 
-    if (this.elapsed - bucket.lastPlayTime < DEMO_CONFIG.audio.minIntervalSec) {
+    if (this.elapsed - bucket.lastPlayTime < AUDIO_CONFIG.minIntervalSec) {
       return;
     }
 
@@ -93,7 +94,7 @@ export class AudioPoolManager {
       }
     }
 
-    const audioCfg = DEMO_CONFIG.audio;
+    const audioCfg = AUDIO_CONFIG;
     voice.setPlaybackRate(
       audioCfg.playbackRateMin + Math.random() * audioCfg.playbackRateRange,
     );

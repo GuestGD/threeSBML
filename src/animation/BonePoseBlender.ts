@@ -4,7 +4,7 @@ import {
   INVERSE_BIND_MATRIX_STRIDE,
   LOCAL_BONE_STRIDE,
   WORLD_MATRIX_STRIDE,
-} from "../config/demoConfig";
+} from "../config/animationConfig";
 import type {
   BakedEnemyRig,
   CombinedBakedAnimations,

@@ -1,10 +1,12 @@
 import * as THREE from "three";
+import { AI_CONFIG } from "../config/aiConfig";
+import { ANIMATION_CONFIG } from "../config/animationConfig";
+import { PLAYER_CONFIG } from "../config/controlsConfig";
 import {
   ANIM_STATE_COUNT,
   ANIM_STATE_INDEX,
-  DEMO_CONFIG,
   ENEMY_ANIM_STATES,
-} from "../config/demoConfig";
+} from "../config/enemiesConfig";
 import type { CombinedBakedAnimations } from "../animation/SkeletonAnimationBaker";
 import {
   partitionNearestIndices,
@@ -73,7 +75,7 @@ export class EnemySystem {
     this.attackRangeSq = new Float32Array(typeCount);
     for (let t = 0; t < typeCount; t++) {
       const range = Math.max(
-        DEMO_CONFIG.ai.minAttackRange,
+        AI_CONFIG.minAttackRange,
         this.baked.rigs[t].def.attackRange,
       );
       this.attackRangeSq[t] = range * range;
@@ -87,10 +89,10 @@ export class EnemySystem {
     this.blendCandidatesDistSq = new Float32Array(blendCapacity);
     this.blendOrder = new Int32Array(blendCapacity);
 
-    const initialStateKey = DEMO_CONFIG.ai.initialState;
+    const initialStateKey = AI_CONFIG.initialState;
     const initialStateIdx = ANIM_STATE_INDEX[initialStateKey];
-    const phaseStep = DEMO_CONFIG.animation.phaseDesyncStep;
-    const minPlayDur = DEMO_CONFIG.animation.minPlaybackDurationSec;
+    const phaseStep = ANIMATION_CONFIG.phaseDesyncStep;
+    const minPlayDur = ANIMATION_CONFIG.minPlaybackDurationSec;
 
     for (let i = 0; i < count; i++) {
       this.state[i] = initialStateIdx;
@@ -131,7 +133,7 @@ export class EnemySystem {
   ): number {
     const raw =
       (elapsed - this.startTime[i]) /
-      Math.max(clip.duration, DEMO_CONFIG.animation.minPlaybackDurationSec);
+      Math.max(clip.duration, ANIMATION_CONFIG.minPlaybackDurationSec);
     if (clip.loop) {
       const frac = raw - Math.floor(raw);
       return frac < 0 ? frac + 1 : frac;
@@ -140,17 +142,17 @@ export class EnemySystem {
   }
 
   public update(dt: number, playerPos: THREE.Vector3): void {
-    const safeDt = Math.min(dt, DEMO_CONFIG.animation.maxFrameDt);
+    const safeDt = Math.min(dt, ANIMATION_CONFIG.maxFrameDt);
     const px = playerPos.x;
-    const py = playerPos.y - DEMO_CONFIG.player.eyeHeight;
+    const py = playerPos.y - PLAYER_CONFIG.eyeHeight;
     const pz = playerPos.z;
 
-    const aiCfg = DEMO_CONFIG.ai;
+    const aiCfg = AI_CONFIG;
     const aggroSq = aiCfg.aggroRadius * aiCfg.aggroRadius;
     const deaggroSq = aiCfg.deaggroRadius * aiCfg.deaggroRadius;
     const crossfadeDur = Math.max(
-      DEMO_CONFIG.animation.minCrossfadeDurationSec,
-      DEMO_CONFIG.animation.crossfadeDuration,
+      ANIMATION_CONFIG.minCrossfadeDurationSec,
+      ANIMATION_CONFIG.crossfadeDuration,
     );
     const turnStep = aiCfg.turnSpeed * safeDt;
     const elapsed = this.mesh.elapsed;

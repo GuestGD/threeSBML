@@ -1,12 +1,12 @@
 import * as THREE from "three";
-import { DEMO_CONFIG } from "../config/demoConfig";
+import { MOBILE_CONFIG, PLAYER_CONFIG } from "../config/controlsConfig";
 
-const MAX_PITCH = Math.PI * 0.5 - DEMO_CONFIG.player.pitchClampMargin;
+const MAX_PITCH = Math.PI * 0.5 - PLAYER_CONFIG.pitchClampMargin;
 
 export class PlayerController {
   private readonly heldKeys = new Set<string>();
   private yaw = 0;
-  private pitch: number = DEMO_CONFIG.player.initialPitch;
+  private pitch: number = PLAYER_CONFIG.initialPitch;
   private isPointerLocked = false;
   private enabled = true;
   private disposed = false;
@@ -41,14 +41,14 @@ export class PlayerController {
     private readonly pointerLockEnabled: boolean = true,
   ) {
     this.halfBound = Math.max(
-      DEMO_CONFIG.player.minHalfBound,
-      groundSize * 0.5 - DEMO_CONFIG.player.boundaryPadding,
+      PLAYER_CONFIG.minHalfBound,
+      groundSize * 0.5 - PLAYER_CONFIG.boundaryPadding,
     );
 
     this.camera.rotation.order = "YXZ";
     this.camera.position.set(
       0,
-      terrainHeight(0, spawnZ) + DEMO_CONFIG.player.eyeHeight,
+      terrainHeight(0, spawnZ) + PLAYER_CONFIG.eyeHeight,
       spawnZ,
     );
     this.applyRotation();
@@ -89,7 +89,7 @@ export class PlayerController {
   /** Feeds a touch look drag in CSS pixels. */
   public applyTouchLook(dx: number, dy: number): void {
     if (!this.enabled || this.disposed) return;
-    const sens = DEMO_CONFIG.mobile.touchLookSensitivity;
+    const sens = MOBILE_CONFIG.touchLookSensitivity;
     this.yaw -= dx * sens;
     this.pitch = THREE.MathUtils.clamp(
       this.pitch - dy * sens,
@@ -139,10 +139,10 @@ export class PlayerController {
       this._move.multiplyScalar(1 / Math.sqrt(lenSq));
     }
 
-    const sprinting = this.hasAnyKey(DEMO_CONFIG.player.keys.sprint);
+    const sprinting = this.hasAnyKey(PLAYER_CONFIG.keys.sprint);
     const speed = sprinting
-      ? DEMO_CONFIG.player.sprintSpeed
-      : DEMO_CONFIG.player.walkSpeed;
+      ? PLAYER_CONFIG.sprintSpeed
+      : PLAYER_CONFIG.walkSpeed;
 
     this.camera.position.x = THREE.MathUtils.clamp(
       this.camera.position.x + this._move.x * speed * dt,
@@ -156,7 +156,7 @@ export class PlayerController {
     );
     this.camera.position.y =
       this.terrainHeight(this.camera.position.x, this.camera.position.z) +
-      DEMO_CONFIG.player.eyeHeight;
+      PLAYER_CONFIG.eyeHeight;
   }
 
   private applyRotation(): void {
@@ -173,19 +173,19 @@ export class PlayerController {
   }
 
   private isForward(): boolean {
-    return this.hasAnyKey(DEMO_CONFIG.player.keys.forward);
+    return this.hasAnyKey(PLAYER_CONFIG.keys.forward);
   }
 
   private isBackward(): boolean {
-    return this.hasAnyKey(DEMO_CONFIG.player.keys.backward);
+    return this.hasAnyKey(PLAYER_CONFIG.keys.backward);
   }
 
   private isLeft(): boolean {
-    return this.hasAnyKey(DEMO_CONFIG.player.keys.left);
+    return this.hasAnyKey(PLAYER_CONFIG.keys.left);
   }
 
   private isRight(): boolean {
-    return this.hasAnyKey(DEMO_CONFIG.player.keys.right);
+    return this.hasAnyKey(PLAYER_CONFIG.keys.right);
   }
 
   private handleKeyDown(e: KeyboardEvent): void {
@@ -199,7 +199,7 @@ export class PlayerController {
 
   private handleMouseMove(e: MouseEvent): void {
     if (!this.enabled || !this.isPointerLocked) return;
-    const sens = DEMO_CONFIG.player.mouseSensitivity;
+    const sens = PLAYER_CONFIG.mouseSensitivity;
     this.yaw -= e.movementX * sens;
     this.pitch = THREE.MathUtils.clamp(
       this.pitch - e.movementY * sens,

@@ -1,4 +1,4 @@
-import { DEMO_CONFIG } from "../config/demoConfig";
+import { UI_CONFIG } from "../config/uiConfig";
 
 export type MobileGateMode = "rotate" | "fullscreen";
 
@@ -70,7 +70,7 @@ export class MobileGate {
     if (this.mode === mode) return;
     this.mode = mode;
 
-    const strings = DEMO_CONFIG.ui.strings.mobileGate;
+    const strings = UI_CONFIG.strings.mobileGate;
     this.icon.innerHTML =
       mode === "rotate" ? ICON_ROTATE : ICON_FULLSCREEN;
     this.icon.classList.toggle("is-rotating", mode === "rotate");
@@ -92,7 +92,7 @@ export class MobileGate {
     if (this.canRequestFullscreen === canRequest) return;
     this.canRequestFullscreen = canRequest;
     if (this.mode === "rotate") {
-      const strings = DEMO_CONFIG.ui.strings.mobileGate;
+      const strings = UI_CONFIG.strings.mobileGate;
       this.hint.textContent = canRequest
         ? strings.rotateHintFullscreen
         : strings.rotateHintBrowser;

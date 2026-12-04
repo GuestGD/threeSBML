@@ -1,14 +1,18 @@
 import * as THREE from "three";
+import { AI_CONFIG } from "../config/aiConfig";
 import {
-  ANIM_STATE_COUNT,
-  ANIM_STATE_INDEX,
-  DEMO_CONFIG,
-  ENEMY_ANIM_STATES,
+  ANIMATION_CONFIG,
   INSTANCE_DATA_TEX_MASK,
   INSTANCE_DATA_TEX_SHIFT,
   INSTANCE_DATA_TEX_WIDTH,
-  computeEnemyGridDimensions,
-} from "../config/demoConfig";
+} from "../config/animationConfig";
+import {
+  ANIM_STATE_COUNT,
+  ANIM_STATE_INDEX,
+  ENEMY_ANIM_STATES,
+} from "../config/enemiesConfig";
+import { LOD_CONFIG } from "../config/lodConfig";
+import { HILL_CONFIG, computeEnemyGridDimensions } from "../config/worldConfig";
 import {
   getLodInfluenceCount,
   resolveLodDistances,
@@ -227,8 +231,8 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
         maxThreshold = Math.max(maxThreshold, thresholds[lastIdx]);
       }
       const hysteresis = Math.max(
-        DEMO_CONFIG.lod.minHysteresisFactor,
-        DEMO_CONFIG.lod.hysteresisFactor,
+        LOD_CONFIG.minHysteresisFactor,
+        LOD_CONFIG.hysteresisFactor,
       );
       maxCompactDistSq = maxThreshold / hysteresis + 1;
     }
@@ -254,14 +258,14 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
         clipDesc[o + 1] = Math.max(0, clip.frameCount - 1);
         clipDesc[o + 2] = Math.max(
           clip.duration,
-          DEMO_CONFIG.animation.minPlaybackDurationSec,
+          ANIMATION_CONFIG.minPlaybackDurationSec,
         );
         clipDesc[o + 3] = clip.loop ? 1 : 0;
       }
     }
     this.clipDescUniform = { value: clipDesc };
 
-    const tierConfigs = DEMO_CONFIG.lod.tiers;
+    const tierConfigs = LOD_CONFIG.tiers;
 
     for (let lod = 0; lod < maxLod; lod++) {
       let maxVertexCount = 0;
@@ -303,7 +307,7 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
           THREE.RGBAFormat,
           THREE.FloatType,
         );
-        instTex.name = `${DEMO_CONFIG.scene.names.compactInstanceTexPrefix}${lod}`;
+        instTex.name = `${LOD_CONFIG.names.compactInstanceTexPrefix}${lod}`;
         instTex.minFilter = THREE.NearestFilter;
         instTex.magFilter = THREE.NearestFilter;
         instTex.generateMipmaps = false;
@@ -319,7 +323,7 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
           THREE.RGBAFormat,
           THREE.FloatType,
         );
-        instTex.name = DEMO_CONFIG.scene.names.bgInstanceTex;
+        instTex.name = LOD_CONFIG.names.bgInstanceTex;
         instTex.minFilter = THREE.NearestFilter;
         instTex.magFilter = THREE.NearestFilter;
         instTex.generateMipmaps = false;
@@ -354,7 +358,7 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
       mesh.frustumCulled = false;
       mesh.perObjectFrustumCulled = false;
       mesh.sortObjects = false;
-      mesh.name = `${DEMO_CONFIG.scene.names.batchedEnemyPrefix}${lod}`;
+      mesh.name = `${LOD_CONFIG.names.batchedEnemyPrefix}${lod}`;
 
       let defaultGeomId = -1;
       for (let t = 0; t < typeCount; t++) {
@@ -433,7 +437,7 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
 
     const halfCols = (cols - 1) * 0.5;
     const halfRows = (rows - 1) * 0.5;
-    const defaultAnimDesc = ANIM_STATE_INDEX[DEMO_CONFIG.ai.initialState];
+    const defaultAnimDesc = ANIM_STATE_INDEX[AI_CONFIG.initialState];
 
     for (let i = 0; i < totalEnemies; i++) {
       const col = i % cols;
@@ -557,7 +561,7 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
   }
 
   public advanceTime(dt: number): void {
-    const d = Math.min(dt, DEMO_CONFIG.animation.maxFrameDt);
+    const d = Math.min(dt, ANIMATION_CONFIG.maxFrameDt);
     if (d > 0) this.elapsed += d;
     this.timeUniform.value = this.elapsed;
     if (this.instanceTexturePrimed) {
@@ -707,11 +711,11 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
     const bgLod = this.bgLod;
     const maxCompactDistSq = this.maxCompactDistSq;
     const hysteresisFactor = Math.max(
-      DEMO_CONFIG.lod.minHysteresisFactor,
-      DEMO_CONFIG.lod.hysteresisFactor,
+      LOD_CONFIG.minHysteresisFactor,
+      LOD_CONFIG.hysteresisFactor,
     );
-    const minChunkY = DEMO_CONFIG.lod.chunkMinY;
-    const maxChunkY = DEMO_CONFIG.hill.height + DEMO_CONFIG.lod.maxEnemyHeightMargin;
+    const minChunkY = LOD_CONFIG.chunkMinY;
+    const maxChunkY = HILL_CONFIG.height + LOD_CONFIG.maxEnemyHeightMargin;
 
     this.candCount.fill(0);
     this.candUseOrder.fill(0);

@@ -6,13 +6,9 @@ import {
 import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
 import { KTX2Loader } from "three/examples/jsm/loaders/KTX2Loader.js";
 import { HDRLoader } from "three/examples/jsm/loaders/HDRLoader.js";
-import {
-  DECODER_PATHS,
-  DEMO_CONFIG,
-  ENEMY_DEFS,
-  SHARED_ASSETS,
-  type EnemyId,
-} from "../config/demoConfig";
+import { DECODER_PATHS, SHARED_ASSETS } from "../config/assetsConfig";
+import { ENEMY_DEFS, type EnemyId } from "../config/enemiesConfig";
+import { RENDERER_CONFIG } from "../config/rendererConfig";
 
 export interface LoadedAssets {
   enemiesDiffuseArray: THREE.CompressedTexture;
@@ -109,7 +105,7 @@ export async function loadAllDemoAssets(
   const audioLoader = new THREE.AudioLoader();
 
   const maxAnisotropy = Math.min(
-    DEMO_CONFIG.renderer.maxAnisotropy,
+    RENDERER_CONFIG.maxAnisotropy,
     renderer.capabilities.getMaxAnisotropy(),
   );
   const total = Object.keys(SHARED_ASSETS).length + ENEMY_DEFS.length * 2;

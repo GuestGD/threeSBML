@@ -1,4 +1,4 @@
-import { DEMO_CONFIG } from "../config/demoConfig";
+import { MOBILE_CONFIG } from "../config/controlsConfig";
 import { MobileGate } from "../ui/MobileGate";
 import { TouchLookPad } from "../ui/TouchLookPad";
 import { VirtualJoystick } from "../ui/VirtualJoystick";
@@ -48,7 +48,7 @@ export class MobileControls {
     this.device = detectDevice();
     this.enabled = this.device.isTouch;
     this.needsFullscreen =
-      DEMO_CONFIG.mobile.requireFullscreen &&
+      MOBILE_CONFIG.requireFullscreen &&
       this.device.isTouch &&
       !this.device.isIOS &&
       this.device.supportsElementFullscreen;
@@ -69,7 +69,7 @@ export class MobileControls {
     this.lookPad = new TouchLookPad(parent);
     this.lookPad.onLook = (dx, dy) => this.callbacks.onLook?.(dx, dy);
 
-    this.portraitQuery = window.matchMedia(DEMO_CONFIG.mobile.portraitMediaQuery);
+    this.portraitQuery = window.matchMedia(MOBILE_CONFIG.portraitMediaQuery);
     this.onViewportChangeBound = () => this.updateState();
     this.onFullscreenChangeBound = () => this.updateState();
 
@@ -143,7 +143,7 @@ export class MobileControls {
     ).orientation;
     if (!orientation?.lock) return;
     try {
-      const result = orientation.lock(DEMO_CONFIG.mobile.lockOrientation);
+      const result = orientation.lock(MOBILE_CONFIG.lockOrientation);
       if (result) void result.catch(() => {});
     } catch {
       // Orientation lock is best effort and often rejected; ignore.

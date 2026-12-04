@@ -1,9 +1,10 @@
 import * as THREE from "three";
-import {
-  DEMO_CONFIG,
-  ENEMY_DEFS,
-  computeEnemyGridDimensions,
-} from "./config/demoConfig";
+import { ANIMATION_CONFIG } from "./config/animationConfig";
+import { PLAYER_CONFIG } from "./config/controlsConfig";
+import { ENEMY_DEFS } from "./config/enemiesConfig";
+import { RENDERER_CONFIG } from "./config/rendererConfig";
+import { UI_CONFIG } from "./config/uiConfig";
+import { GRID_CONFIG, computeEnemyGridDimensions } from "./config/worldConfig";
 import { loadAllDemoAssets, type LoadedAssets } from "./loaders/AssetLoader";
 import {
   bakeCombinedEnemyAnimations,
@@ -52,26 +53,25 @@ export class DemoApp {
 
   constructor(private readonly container: HTMLElement) {
     this.canvas = document.createElement("canvas");
-    this.canvas.className = DEMO_CONFIG.scene.names.canvasClass;
+    this.canvas.className = RENDERER_CONFIG.canvasClass;
     this.container.appendChild(this.canvas);
 
     this.renderer = new THREE.WebGLRenderer({
       canvas: this.canvas,
-      antialias: DEMO_CONFIG.renderer.antialias,
-      reversedDepthBuffer: DEMO_CONFIG.renderer.reversedDepthBuffer,
-      powerPreference: DEMO_CONFIG.renderer.powerPreference,
+      antialias: RENDERER_CONFIG.antialias,
+      reversedDepthBuffer: RENDERER_CONFIG.reversedDepthBuffer,
+      powerPreference: RENDERER_CONFIG.powerPreference,
     });
     // Phones gain little from 2x DPR on a 300k-triangle scene; cap lower there.
     const maxPixelRatio = this.device.isTouch
-      ? DEMO_CONFIG.renderer.maxPixelRatioMobile
-      : DEMO_CONFIG.renderer.maxPixelRatioDesktop;
+      ? RENDERER_CONFIG.maxPixelRatioMobile
+      : RENDERER_CONFIG.maxPixelRatioDesktop;
     this.renderer.setPixelRatio(
       Math.min(window.devicePixelRatio || 1, maxPixelRatio),
     );
     this.renderer.setSize(window.innerWidth, window.innerHeight, false);
-    this.renderer.toneMapping = DEMO_CONFIG.renderer.toneMapping;
-    this.renderer.toneMappingExposure =
-      DEMO_CONFIG.renderer.toneMappingExposure;
+    this.renderer.toneMapping = RENDERER_CONFIG.toneMapping;
+    this.renderer.toneMappingExposure = RENDERER_CONFIG.toneMappingExposure;
 
     this.ui = new DemoUi(
       this.container,
@@ -141,14 +141,14 @@ export class DemoApp {
 
     try {
       if (!this.cachedAssets) {
-        this.ui.setLoading(true, DEMO_CONFIG.ui.strings.loadingAssetsStatus);
+        this.ui.setLoading(true, UI_CONFIG.strings.loadingAssetsStatus);
         const loaded = await loadAllDemoAssets(
           this.renderer,
           (done, total, label) => {
             if (token !== this.startToken || this.disposed) return;
             this.ui.setLoading(
               true,
-              `${DEMO_CONFIG.ui.strings.loadingProgressLabel} ${label} (${done}/${total})`,
+              `${UI_CONFIG.strings.loadingProgressLabel} ${label} (${done}/${total})`,
             );
           },
         );
@@ -162,7 +162,7 @@ export class DemoApp {
       const assets = this.cachedAssets;
       let baked = this.cachedBaked;
       if (!baked) {
-        this.ui.setLoading(true, DEMO_CONFIG.ui.strings.bakingStatus);
+        this.ui.setLoading(true, UI_CONFIG.strings.bakingStatus);
         await new Promise<void>((resolve) =>
           requestAnimationFrame(() => resolve()),
         );
@@ -171,8 +171,8 @@ export class DemoApp {
         baked = bakeCombinedEnemyAnimations(
           ENEMY_DEFS,
           assets.enemyGlbs,
-          DEMO_CONFIG.animation.bakeFps,
-          DEMO_CONFIG.animation.dynamicPoseRows,
+          ANIMATION_CONFIG.bakeFps,
+          ANIMATION_CONFIG.dynamicPoseRows,
         );
         this.cachedBaked = baked;
         assets.releaseEnemyGlbs();
@@ -182,10 +182,10 @@ export class DemoApp {
       const gridDims = computeEnemyGridDimensions(
         enemiesPerType,
         ENEMY_DEFS.length,
-        DEMO_CONFIG.grid.spacing,
+        GRID_CONFIG.spacing,
       );
       const playerSpawnZ =
-        gridDims.gridDepth * 0.5 + DEMO_CONFIG.player.spawnPaddingFromGrid;
+        gridDims.gridDepth * 0.5 + PLAYER_CONFIG.spawnPaddingFromGrid;
       const hill = createHillShape(playerSpawnZ);
       const groundSize = computeGroundSize(
         gridDims.gridWidth,
@@ -197,7 +197,7 @@ export class DemoApp {
         baked,
         assets.enemiesDiffuseArray,
         enemiesPerType,
-        DEMO_CONFIG.grid.spacing,
+        GRID_CONFIG.spacing,
         this.device.isTouch,
         groundSize,
       );
@@ -271,7 +271,7 @@ export class DemoApp {
       this.stopSession();
       this.ui.setLoading(
         false,
-        `${DEMO_CONFIG.ui.strings.errorPrefix} ${err instanceof Error ? err.message : String(err)}`,
+        `${UI_CONFIG.strings.errorPrefix} ${err instanceof Error ? err.message : String(err)}`,
       );
     }
   }
@@ -304,8 +304,8 @@ export class DemoApp {
 
       let rawDt = (now - this.lastTime) / 1000;
       this.lastTime = now;
-      if (rawDt <= 0) rawDt = DEMO_CONFIG.renderer.fallbackFrameDt;
-      const simDt = Math.min(rawDt, DEMO_CONFIG.animation.maxFrameDt);
+      if (rawDt <= 0) rawDt = RENDERER_CONFIG.fallbackFrameDt;
+      const simDt = Math.min(rawDt, ANIMATION_CONFIG.maxFrameDt);
 
       const {
         sceneHandle,
@@ -329,7 +329,7 @@ export class DemoApp {
         this.syncHud(this.currentFps);
       }
 
-      const hudInterval = DEMO_CONFIG.ui.hudUpdateIntervalSec;
+      const hudInterval = UI_CONFIG.hudUpdateIntervalSec;
       this.frameCount++;
       this.fpsAccum += Math.min(rawDt, hudInterval);
       if (this.fpsAccum >= hudInterval) {

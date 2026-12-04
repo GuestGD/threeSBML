@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { DEMO_CONFIG } from "../config/demoConfig";
+import { GRID_CONFIG, HILL_CONFIG } from "../config/worldConfig";
 
 /** Runtime description of the climbable hill behind the player spawn. */
 export interface HillShape {
@@ -13,7 +13,7 @@ export interface HillShape {
 export type HeightSampler = (x: number, z: number) => number;
 
 export function createHillShape(spawnZ: number): HillShape {
-  const cfg = DEMO_CONFIG.hill;
+  const cfg = HILL_CONFIG;
   return {
     centerX: cfg.centerX,
     centerZ: spawnZ + cfg.distanceBehindSpawn,
@@ -28,11 +28,11 @@ export function computeGroundSize(
   hill: HillShape,
 ): number {
   const maxGridSpan = Math.max(gridWidth, gridDepth);
-  const minHalfFromGrid = maxGridSpan * 0.5 + DEMO_CONFIG.grid.groundMargin;
+  const minHalfFromGrid = maxGridSpan * 0.5 + GRID_CONFIG.groundMargin;
   const minHalfFromHill =
     Math.max(Math.abs(hill.centerX), Math.abs(hill.centerZ)) +
     hill.radius +
-    DEMO_CONFIG.grid.hillEdgeMargin;
+    GRID_CONFIG.hillEdgeMargin;
   return Math.max(minHalfFromGrid, minHalfFromHill) * 2;
 }
 
@@ -68,8 +68,8 @@ export function createHillGeometry(
   shape: HillShape,
   groundSize: number,
   sampleHeight: HeightSampler,
-  segments = DEMO_CONFIG.hill.segments,
-  rings = DEMO_CONFIG.hill.rings,
+  segments = HILL_CONFIG.segments,
+  rings = HILL_CONFIG.rings,
 ): THREE.BufferGeometry {
   const positions: number[] = [];
   const uvs: number[] = [];

@@ -1,4 +1,5 @@
-import { DEMO_CONFIG } from "../config/demoConfig";
+import { LOD_CONFIG } from "../config/lodConfig";
+import { GRID_CONFIG } from "../config/worldConfig";
 
 export class SpatialChunkGrid {
   public readonly chunkCount: number;
@@ -25,9 +26,9 @@ export class SpatialChunkGrid {
     gridDepth: number,
     minWorldSize = 0,
   ) {
-    this.chunkSize = DEMO_CONFIG.lod.chunkSize;
+    this.chunkSize = LOD_CONFIG.chunkSize;
     this.halfWorld = Math.max(
-      Math.max(gridWidth, gridDepth) * 0.5 + DEMO_CONFIG.grid.chunkBoundsPadding,
+      Math.max(gridWidth, gridDepth) * 0.5 + GRID_CONFIG.chunkBoundsPadding,
       minWorldSize * 0.5,
     );
     const worldSize = this.halfWorld * 2;

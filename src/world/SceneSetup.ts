@@ -1,5 +1,6 @@
 import * as THREE from "three";
-import { DEMO_CONFIG } from "../config/demoConfig";
+import { RENDERER_CONFIG } from "../config/rendererConfig";
+import { GRID_CONFIG, SCENE_CONFIG } from "../config/worldConfig";
 import type { LoadedAssets } from "../loaders/AssetLoader";
 import type { GridLayoutInfo } from "../meshes/SkinnedBatchedMeshLod";
 import {
@@ -28,20 +29,20 @@ export function createDemoScene(
   const scene = new THREE.Scene();
   scene.background = assets.skyboxHdr;
   scene.environment = assets.skyboxHdr;
-  scene.environmentIntensity = DEMO_CONFIG.scene.environmentIntensity;
+  scene.environmentIntensity = SCENE_CONFIG.environmentIntensity;
 
   const width = window.innerWidth;
   const height = window.innerHeight;
   const camera = new THREE.PerspectiveCamera(
-    DEMO_CONFIG.renderer.fov,
+    RENDERER_CONFIG.fov,
     width / Math.max(1, height),
-    DEMO_CONFIG.renderer.near,
-    DEMO_CONFIG.renderer.far,
+    RENDERER_CONFIG.near,
+    RENDERER_CONFIG.far,
   );
   camera.rotation.order = "YXZ";
 
   // Lighting: sky/ground ambient + directional sun light
-  const hemiCfg = DEMO_CONFIG.scene.hemiLight;
+  const hemiCfg = SCENE_CONFIG.hemiLight;
   const hemiLight = new THREE.HemisphereLight(
     hemiCfg.skyColor,
     hemiCfg.groundColor,
@@ -49,7 +50,7 @@ export function createDemoScene(
   );
   scene.add(hemiLight);
 
-  const dirCfg = DEMO_CONFIG.scene.dirLight;
+  const dirCfg = SCENE_CONFIG.dirLight;
   const dirLight = new THREE.DirectionalLight(dirCfg.color, dirCfg.intensity);
   dirLight.position.set(
     dirCfg.position[0],
@@ -66,13 +67,13 @@ export function createDemoScene(
   );
   const repeatCount = Math.max(
     1,
-    groundSize * DEMO_CONFIG.grid.groundTextureRepeatPerMeter,
+    groundSize * GRID_CONFIG.groundTextureRepeatPerMeter,
   );
 
   assets.groundDiff.repeat.set(repeatCount, repeatCount);
   assets.groundNorm.repeat.set(repeatCount, repeatCount);
 
-  const groundSegments = DEMO_CONFIG.scene.groundSegments;
+  const groundSegments = SCENE_CONFIG.groundSegments;
   const groundGeo = new THREE.PlaneGeometry(
     groundSize,
     groundSize,
@@ -81,20 +82,20 @@ export function createDemoScene(
   );
   groundGeo.rotateX(-Math.PI * 0.5);
 
-  const groundMatCfg = DEMO_CONFIG.scene.groundMaterial;
+  const groundMatCfg = SCENE_CONFIG.groundMaterial;
   const groundMat = new THREE.MeshStandardMaterial({
     map: assets.groundDiff,
     normalMap: assets.groundNorm,
     normalScale: new THREE.Vector2(
-      DEMO_CONFIG.grid.groundNormalScale,
-      DEMO_CONFIG.grid.groundNormalScale,
+      GRID_CONFIG.groundNormalScale,
+      GRID_CONFIG.groundNormalScale,
     ),
     roughness: groundMatCfg.roughness,
     metalness: groundMatCfg.metalness,
   });
 
   const groundMesh = new THREE.Mesh(groundGeo, groundMat);
-  groundMesh.name = DEMO_CONFIG.scene.names.groundMesh;
+  groundMesh.name = SCENE_CONFIG.names.groundMesh;
   groundMesh.position.set(0, 0, 0);
   scene.add(groundMesh);
 
@@ -107,7 +108,7 @@ export function createDemoScene(
   hillMat.polygonOffsetFactor = groundMatCfg.hillPolygonOffsetFactor;
   hillMat.polygonOffsetUnits = groundMatCfg.hillPolygonOffsetUnits;
   const hillMesh = new THREE.Mesh(hillGeo, hillMat);
-  hillMesh.name = DEMO_CONFIG.scene.names.hillMesh;
+  hillMesh.name = SCENE_CONFIG.names.hillMesh;
   scene.add(hillMesh);
 
   const resize = (w: number, h: number): void => {

@@ -1,17 +1,20 @@
 import * as THREE from "three";
 import type { GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import {
-  ANIM_STATE_LOOP,
+  ANIMATION_CONFIG,
   BONE_TEXELS_PER_BONE,
   BONE_TEX_FLOATS_PER_BONE,
-  DEMO_CONFIG,
-  ENEMY_ANIM_STATES,
   INVERSE_BIND_MATRIX_STRIDE,
   LOCAL_BONE_STRIDE,
+} from "../config/animationConfig";
+import {
+  ANIM_STATE_LOOP,
+  ENEMY_ANIM_STATES,
   type EnemyAnimState,
   type EnemyDef,
   type EnemyId,
-} from "../config/demoConfig";
+} from "../config/enemiesConfig";
+import { LOD_CONFIG } from "../config/lodConfig";
 
 export { LOCAL_BONE_STRIDE };
 
@@ -64,7 +67,7 @@ export interface CombinedBakedAnimations {
   dispose: () => void;
 }
 
-// Stride constants are defined in src/config/demoConfig.ts.
+// Stride constants are defined in src/config/animationConfig.ts.
 
 
 
@@ -290,7 +293,7 @@ type BoneInfluenceCount = 1 | 2 | 4;
  * bone influences for more distant ones. Works for any LOD count.
  */
 export function getLodInfluenceCount(lodIndex: number): BoneInfluenceCount {
-  const tiers = DEMO_CONFIG.lod.tiers;
+  const tiers = LOD_CONFIG.tiers;
   const tier = tiers[Math.min(lodIndex, tiers.length - 1)];
   return tier ? tier.influences : 1;
 }
@@ -312,7 +315,7 @@ export function resolveLodDistances(
       continue;
     }
 
-    const extrap = DEMO_CONFIG.animation.lodDistanceExtrapolation;
+    const extrap = ANIMATION_CONFIG.lodDistanceExtrapolation;
     const prev =
       distances[i - 1] ??
       configured[configured.length - 1] ??
@@ -325,7 +328,7 @@ export function resolveLodDistances(
   for (let i = 1; i < distances.length; i++) {
     if (distances[i] <= distances[i - 1]) {
       distances[i] =
-        distances[i - 1] + DEMO_CONFIG.animation.lodDistanceExtrapolation.minStep;
+        distances[i - 1] + ANIMATION_CONFIG.lodDistanceExtrapolation.minStep;
     }
   }
 
@@ -338,7 +341,7 @@ function assertUnitJointScale(
   frame: number,
   boneName: string,
 ): void {
-  const eps = DEMO_CONFIG.animation.jointScaleEpsilon;
+  const eps = ANIMATION_CONFIG.jointScaleEpsilon;
   const finite =
     Number.isFinite(scale.x) &&
     Number.isFinite(scale.y) &&
@@ -394,7 +397,7 @@ function validateLodSkeletons(
       }
     }
 
-    const matEps = DEMO_CONFIG.animation.lodMatrixCompareEpsilon;
+    const matEps = ANIMATION_CONFIG.lodMatrixCompareEpsilon;
     for (let e = 0; e < INVERSE_BIND_MATRIX_STRIDE; e++) {
       if (Math.abs(lodBind[e] - primaryBind[e]) > matEps) {
         throw new Error(
@@ -449,7 +452,7 @@ function bakeSingleClipData(
   restoreHierarchyRestPose(hierarchyRestPose);
   const sourceDuration = Math.max(
     clip.duration,
-    DEMO_CONFIG.animation.minClipDurationSec,
+    ANIMATION_CONFIG.minClipDurationSec,
   );
   const safeSpeed = speed > 0 ? speed : 1;
   const duration = sourceDuration / safeSpeed;
@@ -632,7 +635,7 @@ function prepareLodGeometry(
     for (let k = 0; k < maxBonesPerVertex; k++) {
       sum += _sortWeights[k];
     }
-    const weightEps = DEMO_CONFIG.animation.skinWeightSumEpsilon;
+    const weightEps = ANIMATION_CONFIG.skinWeightSumEpsilon;
     const invSum = sum > weightEps ? 1 / sum : 0;
 
     const base = v * 4;
@@ -675,7 +678,7 @@ function prepareLodGeometry(
   if (geo.boundingBox) {
     // Expand bounds generously to cover animated poses without frustum flicker
     const size = geo.boundingBox.getSize(_tempPos);
-    const pad = Math.max(size.x, size.y, size.z) * DEMO_CONFIG.animation.boundsPaddingFactor;
+    const pad = Math.max(size.x, size.y, size.z) * ANIMATION_CONFIG.boundsPaddingFactor;
     geo.boundingBox.expandByScalar(pad);
     geo.boundingSphere = new THREE.Sphere();
     geo.boundingBox.getBoundingSphere(geo.boundingSphere);
@@ -823,7 +826,7 @@ export function bakeCombinedEnemyAnimations(
     );
     const sourceHeight = maxY - minY;
     const worldScale =
-      sourceHeight > DEMO_CONFIG.animation.minSourceHeightEpsilon
+      sourceHeight > ANIMATION_CONFIG.minSourceHeightEpsilon
         ? def.targetHeight / sourceHeight
         : 1;
     const footOffset = -minY * worldScale;
@@ -961,7 +964,7 @@ export function bakeCombinedEnemyAnimations(
     THREE.RGBAFormat,
     THREE.FloatType,
   );
-  boneTexture.name = DEMO_CONFIG.scene.names.boneTexture;
+  boneTexture.name = ANIMATION_CONFIG.boneTextureName;
   boneTexture.minFilter = THREE.NearestFilter;
   boneTexture.magFilter = THREE.NearestFilter;
   boneTexture.generateMipmaps = false;

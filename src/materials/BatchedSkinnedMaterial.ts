@@ -3,8 +3,8 @@ import {
   INSTANCE_DATA_TEX_MASK,
   INSTANCE_DATA_TEX_SHIFT,
   INSTANCE_DATA_TEX_WIDTH,
-  type LodMaterialTier,
-} from "../config/demoConfig";
+} from "../config/animationConfig";
+import type { LodMaterialTier } from "../config/lodConfig";
 
 export { INSTANCE_DATA_TEX_WIDTH };
 

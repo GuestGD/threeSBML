@@ -1,4 +1,4 @@
-import { DEMO_CONFIG } from "../config/demoConfig";
+import { MOBILE_CONFIG } from "../config/controlsConfig";
 
 /** Runtime summary of the device capabilities the demo reacts to. */
 export interface DeviceInfo {
@@ -28,7 +28,7 @@ export function detectDevice(): DeviceInfo {
 
   const hasTouch = (nav.maxTouchPoints ?? 1) > 0;
   const coarsePointer =
-    window.matchMedia?.(DEMO_CONFIG.mobile.coarsePointerMediaQuery).matches ??
+    window.matchMedia?.(MOBILE_CONFIG.coarsePointerMediaQuery).matches ??
     false;
   const isTouch =
     MOBILE_UA_PATTERN.test(ua) || isIPadDesktopUa || (hasTouch && coarsePointer);

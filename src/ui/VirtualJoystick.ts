@@ -1,4 +1,4 @@
-import { DEMO_CONFIG } from "../config/demoConfig";
+import { MOBILE_CONFIG } from "../config/controlsConfig";
 
 interface JoystickPointerState {
   pointerId: number;
@@ -29,10 +29,10 @@ export class VirtualJoystick {
   public onMove: ((strafe: number, forward: number) => void) | null = null;
 
   constructor(parent: HTMLElement) {
-    this.radius = DEMO_CONFIG.mobile.joystickRadius;
-    this.deadZone = DEMO_CONFIG.mobile.joystickDeadZone;
+    this.radius = MOBILE_CONFIG.joystickRadius;
+    this.deadZone = MOBILE_CONFIG.joystickDeadZone;
     this.knobRadius = Math.round(
-      this.radius * DEMO_CONFIG.mobile.joystickKnobRatio,
+      this.radius * MOBILE_CONFIG.joystickKnobRatio,
     );
 
     this.zone = document.createElement("div");

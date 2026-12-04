@@ -1,8 +1,6 @@
-import {
-  DEMO_CONFIG,
-  ENEMY_DEFS,
-  computeEnemyGridDimensions,
-} from "../config/demoConfig";
+import { ENEMIES_PER_TYPE_CONFIG, ENEMY_DEFS } from "../config/enemiesConfig";
+import { UI_CONFIG } from "../config/uiConfig";
+import { GRID_CONFIG, computeEnemyGridDimensions } from "../config/worldConfig";
 
 export interface HudStats {
   fps: number;
@@ -36,7 +34,7 @@ export class DemoUi {
   private readonly hudGroundEl: HTMLSpanElement;
   private readonly lodRowsEl: HTMLDivElement;
 
-  private enemiesPerType: number = DEMO_CONFIG.enemiesPerType.default;
+  private enemiesPerType: number = ENEMIES_PER_TYPE_CONFIG.default;
 
   constructor(
     root: HTMLElement,
@@ -45,7 +43,7 @@ export class DemoUi {
     onRestart: () => void,
   ) {
     if (this.isTouch) {
-      this.enemiesPerType = DEMO_CONFIG.enemiesPerType.mobileDefault;
+      this.enemiesPerType = ENEMIES_PER_TYPE_CONFIG.mobileDefault;
     }
     // --- Startup Overlay ---
     this.startupOverlay = document.createElement("div");
@@ -54,7 +52,7 @@ export class DemoUi {
     const card = document.createElement("div");
     card.className = "startup-card";
 
-    const strings = DEMO_CONFIG.ui.strings;
+    const strings = UI_CONFIG.strings;
 
     const title = document.createElement("div");
     title.className = "startup-title";
@@ -81,13 +79,13 @@ export class DemoUi {
     this.sliderInput = document.createElement("input");
     this.sliderInput.className = "slider-input";
     this.sliderInput.type = "range";
-    this.sliderInput.min = String(DEMO_CONFIG.enemiesPerType.min);
+    this.sliderInput.min = String(ENEMIES_PER_TYPE_CONFIG.min);
     this.sliderInput.max = String(
       this.isTouch
-        ? DEMO_CONFIG.enemiesPerType.mobileMax
-        : DEMO_CONFIG.enemiesPerType.max,
+        ? ENEMIES_PER_TYPE_CONFIG.mobileMax
+        : ENEMIES_PER_TYPE_CONFIG.max,
     );
-    this.sliderInput.step = String(DEMO_CONFIG.enemiesPerType.step);
+    this.sliderInput.step = String(ENEMIES_PER_TYPE_CONFIG.step);
     this.sliderInput.value = String(this.enemiesPerType);
 
     this.gridPreviewEl = document.createElement("div");
@@ -122,7 +120,7 @@ export class DemoUi {
     this.hudEnemiesEl = document.createElement("span");
     this.hudGroundEl = document.createElement("span");
 
-    const sep = DEMO_CONFIG.ui.hudSeparator;
+    const sep = UI_CONFIG.hudSeparator;
     const hudLine1 = document.createElement("div");
     hudLine1.appendChild(this.hudFpsEl);
     hudLine1.appendChild(document.createTextNode(sep));
@@ -182,10 +180,10 @@ export class DemoUi {
     const dims = computeEnemyGridDimensions(
       this.enemiesPerType,
       ENEMY_DEFS.length,
-      DEMO_CONFIG.grid.spacing,
+      GRID_CONFIG.spacing,
     );
     const total = this.enemiesPerType * ENEMY_DEFS.length;
-    const s = DEMO_CONFIG.ui.strings;
+    const s = UI_CONFIG.strings;
 
     this.sliderValueEl.textContent =
       `${this.enemiesPerType} ${s.sliderUnitLabel} (${total} ${s.sliderTotalLabel})`;
@@ -198,8 +196,8 @@ export class DemoUi {
     this.startBtn.disabled = loading;
     this.sliderInput.disabled = loading;
     this.startBtn.textContent = loading
-      ? DEMO_CONFIG.ui.strings.loadingButton
-      : DEMO_CONFIG.ui.strings.startButton;
+      ? UI_CONFIG.strings.loadingButton
+      : UI_CONFIG.strings.startButton;
     this.statusEl.textContent = statusText;
   }
 
@@ -219,7 +217,7 @@ export class DemoUi {
   }
 
   public updateHud(stats: HudStats): void {
-    const ui = DEMO_CONFIG.ui;
+    const ui = UI_CONFIG;
     const s = ui.strings;
     const kv = ui.hudKeyValueSeparator;
     const gridSep = ui.hudGridSeparator;
