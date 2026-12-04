@@ -539,11 +539,11 @@ function prepareLodGeometry(
   sourceMesh: THREE.SkinnedMesh,
   maxBonesPerVertex: 1 | 2 | 4,
 ): THREE.BufferGeometry {
-  const geo = sourceMesh.geometry.clone();
+  const srcGeo = sourceMesh.geometry;
 
   // Copy original position and normal directly — the shader applies LBS
   // using bone.matrixWorld * boneInverse (baked as quat + translation).
-  const posAttr = geo.getAttribute("position") as THREE.BufferAttribute;
+  const posAttr = srcGeo.getAttribute("position") as THREE.BufferAttribute;
   const vertCount = posAttr.count;
 
   const posArr = new Float32Array(vertCount * 3);
@@ -553,19 +553,18 @@ function prepareLodGeometry(
     posArr[i * 3 + 2] = posAttr.getZ(i);
   }
 
-  let normAttr = geo.getAttribute("normal") as THREE.BufferAttribute | undefined;
-  if (!normAttr) {
-    geo.computeVertexNormals();
-    normAttr = geo.getAttribute("normal") as THREE.BufferAttribute;
-  }
-  const normArr = new Float32Array(vertCount * 3);
-  for (let i = 0; i < vertCount; i++) {
-    normArr[i * 3 + 0] = normAttr.getX(i);
-    normArr[i * 3 + 1] = normAttr.getY(i);
-    normArr[i * 3 + 2] = normAttr.getZ(i);
+  const srcNormAttr = srcGeo.getAttribute("normal") as THREE.BufferAttribute | undefined;
+  let normArr: Float32Array | null = null;
+  if (srcNormAttr) {
+    normArr = new Float32Array(vertCount * 3);
+    for (let i = 0; i < vertCount; i++) {
+      normArr[i * 3 + 0] = srcNormAttr.getX(i);
+      normArr[i * 3 + 1] = srcNormAttr.getY(i);
+      normArr[i * 3 + 2] = srcNormAttr.getZ(i);
+    }
   }
 
-  const uvAttr = geo.getAttribute("uv") as THREE.BufferAttribute | undefined;
+  const uvAttr = srcGeo.getAttribute("uv") as THREE.BufferAttribute | undefined;
   const uvArr = new Float32Array(vertCount * 2);
   if (uvAttr) {
     for (let i = 0; i < vertCount; i++) {
@@ -573,10 +572,10 @@ function prepareLodGeometry(
       uvArr[i * 2 + 1] = uvAttr.getY(i);
     }
   }
-  const srcIndex = geo.getAttribute("skinIndex") as
+  const srcIndex = srcGeo.getAttribute("skinIndex") as
     | THREE.BufferAttribute
     | undefined;
-  const srcWeight = geo.getAttribute("skinWeight") as
+  const srcWeight = srcGeo.getAttribute("skinWeight") as
     | THREE.BufferAttribute
     | undefined;
   if (!srcIndex || !srcWeight) {
@@ -632,24 +631,28 @@ function prepareLodGeometry(
   }
 
   // Ensure every geometry is indexed for BatchedMesh compatibility
-  let indexAttr = geo.getIndex();
-  if (!indexAttr) {
+  const srcIndexAttr = srcGeo.getIndex();
+  let indexAttr: THREE.BufferAttribute;
+  if (srcIndexAttr) {
+    indexAttr = srcIndexAttr.clone();
+  } else {
     const seq = new Uint32Array(vertCount);
     for (let i = 0; i < vertCount; i++) seq[i] = i;
     indexAttr = new THREE.BufferAttribute(seq, 1);
   }
 
-  // Strip all existing attributes and attach the canonical 5 attributes
-  for (const attrName of Object.keys(geo.attributes)) {
-    geo.deleteAttribute(attrName);
-  }
-
+  const geo = new THREE.BufferGeometry();
   geo.setAttribute("position", new THREE.BufferAttribute(posArr, 3, false));
-  geo.setAttribute("normal", new THREE.BufferAttribute(normArr, 3, false));
+  if (normArr) {
+    geo.setAttribute("normal", new THREE.BufferAttribute(normArr, 3, false));
+  }
   geo.setAttribute("uv", new THREE.BufferAttribute(uvArr, 2, false));
   geo.setAttribute("skinIndex", new THREE.BufferAttribute(outIndex, 4, false));
   geo.setAttribute("skinWeight", new THREE.BufferAttribute(outWeight, 4, false));
   geo.setIndex(indexAttr);
+  if (!normArr) {
+    geo.computeVertexNormals();
+  }
 
   geo.computeBoundingBox();
   if (geo.boundingBox) {

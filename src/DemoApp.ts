@@ -175,6 +175,7 @@ export class DemoApp {
           DEMO_CONFIG.animation.dynamicPoseRows,
         );
         this.cachedBaked = baked;
+        assets.releaseEnemyGlbs();
       }
       currentBaked = baked;
 

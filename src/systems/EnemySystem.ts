@@ -76,9 +76,13 @@ export class EnemySystem {
       this.attackRangeSq[t] = range * range;
     }
 
-    this.blendCandidatesIdx = new Int32Array(count);
-    this.blendCandidatesDistSq = new Float32Array(count);
-    this.blendOrder = new Int32Array(count);
+    const blendCapacity = Math.max(
+      1,
+      Math.min(count, this.mesh.maxCrossfadeCandidates),
+    );
+    this.blendCandidatesIdx = new Int32Array(blendCapacity);
+    this.blendCandidatesDistSq = new Float32Array(blendCapacity);
+    this.blendOrder = new Int32Array(blendCapacity);
 
     for (let i = 0; i < count; i++) {
       this.state[i] = STATE_DANCE;
@@ -99,11 +103,14 @@ export class EnemySystem {
         typeIdx * ANIM_STATE_COUNT + STATE_DANCE,
         this.mesh.texLayer[i],
       );
-      this.mesh.posY[i] = this.terrainHeight(
+      const y = this.terrainHeight(
         this.mesh.posX[i],
         this.mesh.posZ[i],
       );
-      this.mesh.markTransformDirty(i);
+      if (y !== this.mesh.posY[i]) {
+        this.mesh.posY[i] = y;
+        this.mesh.markTransformDirty(i);
+      }
 
       this.aiActiveFlag[i] = 0;
     }
@@ -300,11 +307,15 @@ export class EnemySystem {
             this.isTransitioning[i] = 0;
             this.transitionProgress[i] = 1;
             needWrite = true;
-          } else {
+          } else if (candidateCount < this.blendCandidatesIdx.length) {
             this.blendCandidatesIdx[candidateCount] = i;
             this.blendCandidatesDistSq[candidateCount] = distSq;
             candidateCount++;
             queuedForBlend = true;
+          } else {
+            this.isTransitioning[i] = 0;
+            this.transitionProgress[i] = 1;
+            needWrite = true;
           }
         }
 

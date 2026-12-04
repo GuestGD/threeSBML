@@ -21,6 +21,7 @@ export interface LoadedAssets {
   skyboxHdr: THREE.DataTexture;
   enemyGlbs: Map<EnemyId, GLTF>;
   attackSounds: Map<EnemyId, AudioBuffer>;
+  releaseEnemyGlbs: () => void;
   dispose: () => void;
 }
 
@@ -128,6 +129,16 @@ export async function loadAllDemoAssets(
   const enemyGlbs = new Map<EnemyId, GLTF>();
   const attackSounds = new Map<EnemyId, AudioBuffer>();
 
+  const releaseEnemyGlbs = (): void => {
+    enemyGlbs.forEach((gltf) => {
+      if (gltf.scene) {
+        disposeObjectTree(gltf.scene);
+      }
+      gltf.animations = [];
+    });
+    enemyGlbs.clear();
+  };
+
   const releaseAll = (): void => {
     loadedEnemiesDiffuseArray?.dispose();
     loadedGroundDiff?.dispose();
@@ -138,13 +149,7 @@ export async function loadAllDemoAssets(
     loadedGroundNorm = null;
     loadedSkyboxHdr = null;
 
-    enemyGlbs.forEach((gltf) => {
-      if (gltf.scene) {
-        disposeObjectTree(gltf.scene);
-      }
-      gltf.animations = [];
-    });
-    enemyGlbs.clear();
+    releaseEnemyGlbs();
     attackSounds.clear();
   };
 
@@ -236,6 +241,7 @@ export async function loadAllDemoAssets(
       skyboxHdr,
       enemyGlbs,
       attackSounds,
+      releaseEnemyGlbs,
       dispose,
     };
   } catch (err) {

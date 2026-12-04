@@ -2,8 +2,8 @@ import { DEMO_CONFIG } from "../config/demoConfig";
 
 interface JoystickPointerState {
   pointerId: number;
-  originX: number;
-  originY: number;
+  originClientX: number;
+  originClientY: number;
 }
 
 /**
@@ -71,7 +71,11 @@ export class VirtualJoystick {
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
 
-    this.pointer = { pointerId: e.pointerId, originX: x, originY: y };
+    this.pointer = {
+      pointerId: e.pointerId,
+      originClientX: e.clientX,
+      originClientY: e.clientY,
+    };
     try {
       this.zone.setPointerCapture(e.pointerId);
     } catch {
@@ -87,9 +91,8 @@ export class VirtualJoystick {
     const state = this.pointer;
     if (!state || state.pointerId !== e.pointerId) return;
 
-    const rect = this.zone.getBoundingClientRect();
-    let dx = e.clientX - rect.left - state.originX;
-    let dy = e.clientY - rect.top - state.originY;
+    let dx = e.clientX - state.originClientX;
+    let dy = e.clientY - state.originClientY;
 
     const distance = Math.hypot(dx, dy);
     if (distance > this.radius) {

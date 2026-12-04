@@ -170,18 +170,23 @@ void fetchBone(int boneIndex, int row, out vec4 q, out vec3 t) {
   skinnedNormal += rotateByQuat(gq, objectNormal) * skinWeight.x;
   skinnedPos += (rotateByQuat(gq, position) + gt) * skinWeight.x;
   #if SKIN_INFLUENCES >= 2
-    fetchBone(int(skinIndex.y + 0.5), g_row, gq, gt);
-    skinnedNormal += rotateByQuat(gq, objectNormal) * skinWeight.y;
-    skinnedPos += (rotateByQuat(gq, position) + gt) * skinWeight.y;
+    if (skinWeight.y > 0.0) {
+      fetchBone(int(skinIndex.y + 0.5), g_row, gq, gt);
+      skinnedNormal += rotateByQuat(gq, objectNormal) * skinWeight.y;
+      skinnedPos += (rotateByQuat(gq, position) + gt) * skinWeight.y;
+    }
   #endif
   #if SKIN_INFLUENCES >= 4
-    fetchBone(int(skinIndex.z + 0.5), g_row, gq, gt);
-    skinnedNormal += rotateByQuat(gq, objectNormal) * skinWeight.z;
-    skinnedPos += (rotateByQuat(gq, position) + gt) * skinWeight.z;
-
-    fetchBone(int(skinIndex.w + 0.5), g_row, gq, gt);
-    skinnedNormal += rotateByQuat(gq, objectNormal) * skinWeight.w;
-    skinnedPos += (rotateByQuat(gq, position) + gt) * skinWeight.w;
+    if (skinWeight.z > 0.0) {
+      fetchBone(int(skinIndex.z + 0.5), g_row, gq, gt);
+      skinnedNormal += rotateByQuat(gq, objectNormal) * skinWeight.z;
+      skinnedPos += (rotateByQuat(gq, position) + gt) * skinWeight.z;
+    }
+    if (skinWeight.w > 0.0) {
+      fetchBone(int(skinIndex.w + 0.5), g_row, gq, gt);
+      skinnedNormal += rotateByQuat(gq, objectNormal) * skinWeight.w;
+      skinnedPos += (rotateByQuat(gq, position) + gt) * skinWeight.w;
+    }
   #endif
 
   float normLenSq = dot(skinnedNormal, skinnedNormal);
@@ -224,15 +229,20 @@ void fetchBone(int boneIndex, int row, out vec4 q, out vec3 t) {
   fetchBone(int(skinIndex.x + 0.5), g_row, gq, gt);
   skinnedPos += (rotateByQuat(gq, position) + gt) * skinWeight.x;
   #if SKIN_INFLUENCES >= 2
-    fetchBone(int(skinIndex.y + 0.5), g_row, gq, gt);
-    skinnedPos += (rotateByQuat(gq, position) + gt) * skinWeight.y;
+    if (skinWeight.y > 0.0) {
+      fetchBone(int(skinIndex.y + 0.5), g_row, gq, gt);
+      skinnedPos += (rotateByQuat(gq, position) + gt) * skinWeight.y;
+    }
   #endif
   #if SKIN_INFLUENCES >= 4
-    fetchBone(int(skinIndex.z + 0.5), g_row, gq, gt);
-    skinnedPos += (rotateByQuat(gq, position) + gt) * skinWeight.z;
-
-    fetchBone(int(skinIndex.w + 0.5), g_row, gq, gt);
-    skinnedPos += (rotateByQuat(gq, position) + gt) * skinWeight.w;
+    if (skinWeight.z > 0.0) {
+      fetchBone(int(skinIndex.z + 0.5), g_row, gq, gt);
+      skinnedPos += (rotateByQuat(gq, position) + gt) * skinWeight.z;
+    }
+    if (skinWeight.w > 0.0) {
+      fetchBone(int(skinIndex.w + 0.5), g_row, gq, gt);
+      skinnedPos += (rotateByQuat(gq, position) + gt) * skinWeight.w;
+    }
   #endif
 
   transformed = skinnedPos;

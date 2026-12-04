@@ -481,6 +481,16 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
     return this.crossfadeByLod[lod] === 1;
   }
 
+  public get maxCrossfadeCandidates(): number {
+    let sum = 0;
+    for (let lod = 0; lod < this.compactCapacity.length; lod++) {
+      if (this.crossfadeByLod[lod] === 1) {
+        sum += this.compactCapacity[lod];
+      }
+    }
+    return sum;
+  }
+
   public syncBgChunkVisibility(enemyId: number, chunkId: number): void {
     if (chunkId < 0 || this.currentLod[enemyId] !== this.bgLod) return;
     this.setBgVisible(enemyId, this.chunks.chunkVisible[chunkId] === 1);
