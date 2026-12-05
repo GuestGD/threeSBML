@@ -254,7 +254,7 @@ export class DemoApp {
       };
 
       this.ui.showHud();
-      this.syncHud(0);
+      this.currentFps = 0;
       this.mobileControls?.setGameActive(true);
       this.startLoop();
     } catch (err) {
@@ -281,7 +281,6 @@ export class DemoApp {
     this.lastTime = performance.now();
     this.frameCount = 0;
     this.fpsAccum = 0;
-    this.currentFps = 0;
 
     // If paused at loop start, render one frame and exit without scheduling RAF.
     if (this.paused && this.session) {
@@ -352,14 +351,22 @@ export class DemoApp {
    */
   private bindAudioUnlock(audioPool: AudioPoolManager): void {
     this.unbindAudioUnlock();
-    const unlock = (): void => audioPool.unlock();
+    const unlock = (): void => {
+      audioPool.unlock(() => {
+        if (this.audioUnlockBound === unlock) {
+          this.unbindAudioUnlock();
+        }
+      });
+    };
     this.audioUnlockBound = unlock;
     window.addEventListener("pointerdown", unlock, { passive: true });
+    window.addEventListener("touchend", unlock, { passive: true });
   }
 
   private unbindAudioUnlock(): void {
     if (!this.audioUnlockBound) return;
     window.removeEventListener("pointerdown", this.audioUnlockBound);
+    window.removeEventListener("touchend", this.audioUnlockBound);
     this.audioUnlockBound = null;
   }
 

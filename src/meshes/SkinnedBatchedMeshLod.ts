@@ -821,7 +821,7 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
         i = next;
       }
     }
-    // --- Шаг 2: глобальные бюджеты и каскадный перелив lod -> lod + 1 ---
+    // --- Step 2: global budgets and cascading overflow lod -> lod + 1 ---
     for (let lod = 0; lod < bgLod; lod++) {
       const count = this.candCount[lod];
       const budget = budgets[lod] ?? this.totalEnemies;
@@ -859,7 +859,7 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
       this.acceptedCount[lod] = Math.min(count, budget);
     }
 
-    // --- Шаг 3 — Фаза A: освободить старые слоты у переходящих на другой LOD ---
+    // --- Step 3 — Phase A: release old slots of instances changing LOD ---
     for (let lod = 0; lod < bgLod; lod++) {
       const useOrder = this.candUseOrder[lod] === 1;
       const order = this.candOrder[lod];
@@ -880,7 +880,7 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
       }
     }
 
-    // --- Шаг 4 — Фаза B: выдать новые слоты + setGeometryIdAt ---
+    // --- Step 4 — Phase B: allocate new slots + setGeometryIdAt ---
     for (let lod = 0; lod < bgLod; lod++) {
       const useOrder = this.candUseOrder[lod] === 1;
       const order = this.candOrder[lod];

@@ -111,10 +111,14 @@ export async function loadAllDemoAssets(
   const total = Object.keys(SHARED_ASSETS).length + ENEMY_DEFS.length * 2;
   let completed = 0;
 
+  let aborted = false;
+
   const track = async <T>(label: string, promise: Promise<T>): Promise<T> => {
     const result = await promise;
-    completed++;
-    onProgress?.(completed, total, label);
+    if (!aborted) {
+      completed++;
+      onProgress?.(completed, total, label);
+    }
     return result;
   };
 
@@ -157,6 +161,10 @@ export async function loadAllDemoAssets(
           ktx2Loader
             .loadAsync(SHARED_ASSETS.enemiesDiffuseArray)
             .then((tex) => {
+              if (aborted) {
+                tex.dispose();
+                return tex;
+              }
               const configured = configureKtx2Texture(tex, {
                 colorSpace: THREE.SRGBColorSpace,
                 repeat: false,
@@ -169,6 +177,10 @@ export async function loadAllDemoAssets(
         track(
           assetLabelFromPath(SHARED_ASSETS.groundDiff),
           ktx2Loader.loadAsync(SHARED_ASSETS.groundDiff).then((tex) => {
+            if (aborted) {
+              tex.dispose();
+              return tex;
+            }
             const configured = configureKtx2Texture(tex, {
               colorSpace: THREE.SRGBColorSpace,
               repeat: true,
@@ -181,6 +193,10 @@ export async function loadAllDemoAssets(
         track(
           assetLabelFromPath(SHARED_ASSETS.groundNorm),
           ktx2Loader.loadAsync(SHARED_ASSETS.groundNorm).then((tex) => {
+            if (aborted) {
+              tex.dispose();
+              return tex;
+            }
             const configured = configureKtx2Texture(tex, {
               colorSpace: THREE.NoColorSpace,
               repeat: true,
@@ -197,6 +213,10 @@ export async function loadAllDemoAssets(
               SHARED_ASSETS.skyboxHdr,
             ) as Promise<THREE.DataTexture>
           ).then((tex) => {
+            if (aborted) {
+              tex.dispose();
+              return tex;
+            }
             tex.mapping = THREE.EquirectangularReflectionMapping;
             loadedSkyboxHdr = tex;
             return tex;
@@ -206,6 +226,11 @@ export async function loadAllDemoAssets(
           track(
             assetLabelFromPath(def.glbPath),
             gltfLoader.loadAsync(def.glbPath).then((gltf) => {
+              if (aborted) {
+                if (gltf.scene) disposeObjectTree(gltf.scene);
+                gltf.animations = [];
+                return gltf;
+              }
               enemyGlbs.set(def.id, gltf);
               return gltf;
             }),
@@ -241,6 +266,7 @@ export async function loadAllDemoAssets(
       dispose,
     };
   } catch (err) {
+    aborted = true;
     releaseAll();
     throw err;
   } finally {

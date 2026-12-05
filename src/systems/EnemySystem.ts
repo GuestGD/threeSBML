@@ -43,6 +43,7 @@ export class EnemySystem {
   private readonly transitionProgress: Float32Array;
   private readonly attackSoundPlayed: Uint8Array;
   private readonly attackRangeSq: Float32Array;
+  private readonly wakeRadiusSq: number;
   private readonly aiActiveFlag: Uint8Array;
   private readonly updatedFrame: Uint32Array;
   private frameCounter = 0;
@@ -71,6 +72,8 @@ export class EnemySystem {
     this.aiActiveFlag = new Uint8Array(count);
     this.updatedFrame = new Uint32Array(count);
 
+    const aggroSq = AI_CONFIG.aggroRadius * AI_CONFIG.aggroRadius;
+    let maxAttackRangeSq = 0;
     const typeCount = this.baked.rigs.length;
     this.attackRangeSq = new Float32Array(typeCount);
     for (let t = 0; t < typeCount; t++) {
@@ -78,8 +81,11 @@ export class EnemySystem {
         AI_CONFIG.minAttackRange,
         this.baked.rigs[t].def.attackRange,
       );
-      this.attackRangeSq[t] = range * range;
+      const rangeSq = range * range;
+      this.attackRangeSq[t] = rangeSq;
+      if (rangeSq > maxAttackRangeSq) maxAttackRangeSq = rangeSq;
     }
+    this.wakeRadiusSq = Math.max(aggroSq, maxAttackRangeSq);
 
     const blendCapacity = Math.max(
       1,
@@ -180,7 +186,12 @@ export class EnemySystem {
 
     for (let c = 0; c < chunks.chunkCount; c++) {
       if (chunks.chunkHead[c] === -1) continue;
-      if (chunks.chunkAiActiveCount[c] === 0 && chunks.distSqToChunk(c, px, pz) > aggroSq) continue;
+      if (
+        chunks.chunkAiActiveCount[c] === 0 &&
+        chunks.distSqToChunk(c, px, pz) > this.wakeRadiusSq
+      ) {
+        continue;
+      }
 
       let i = chunks.chunkHead[c];
       while (i >= 0) {
@@ -274,7 +285,10 @@ export class EnemySystem {
           }
         }
 
-        const changed = nextState !== curState || restartAttack;
+        const canTransition =
+          this.isTransitioning[i] === 0 ||
+          !this.mesh.supportsCrossfade(currentLod[i]);
+        const changed = canTransition && (nextState !== curState || restartAttack);
 
         if (changed) {
           const outgoingProgress =

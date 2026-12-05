@@ -10,6 +10,8 @@ if (!root) {
 
 const app = new DemoApp(root);
 
-window.addEventListener("beforeunload", () => {
-  app.dispose();
+window.addEventListener("pagehide", (event) => {
+  if (!event.persisted) {
+    app.dispose();
+  }
 });

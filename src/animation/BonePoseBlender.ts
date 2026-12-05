@@ -37,7 +37,7 @@ export class BonePoseBlender {
   private readonly texWidth: number;
   private readonly localData: Float32Array;
   private readonly maxBones: number;
-  /** 3x4 affine skinning matrices (row-major 3x4 = 12 floats per bone). */
+  /** 3x4 affine world matrices (basis columns at +0..2, +4..6, +8..10; translation at +3, +7, +11). */
   private readonly worldMatrices: Float32Array;
   private nextRow = 0;
 

@@ -48,11 +48,22 @@ export class AudioPoolManager {
    * context is created after the "START" tap, so the first in-game touch has
    * to unlock it.
    */
-  public unlock(): void {
+  public unlock(onUnlocked?: () => void): void {
     if (this.disposed) return;
     const ctx = this.listener.context;
+    if (ctx.state === "running") {
+      onUnlocked?.();
+      return;
+    }
     if (ctx.state === "suspended") {
-      void ctx.resume().catch(() => {});
+      void ctx
+        .resume()
+        .then(() => {
+          if (!this.disposed && ctx.state === "running") {
+            onUnlocked?.();
+          }
+        })
+        .catch(() => {});
     }
   }
 
@@ -78,14 +89,6 @@ export class AudioPoolManager {
     bucket.cursor = (bucket.cursor + 1) % bucket.voices.length;
     bucket.lastPlayTime = this.elapsed;
 
-    // Guard against Three.js Audio desync where isPlaying stays true after source ends
-    if (voice.source === null && voice.isPlaying) {
-      try {
-        voice.stop();
-      } catch {
-        /* ignore stop error on desynced voice */
-      }
-    }
     if (voice.isPlaying) {
       try {
         voice.stop();
@@ -115,17 +118,12 @@ export class AudioPoolManager {
     this.pools.forEach((bucket) => {
       for (let i = 0; i < bucket.voices.length; i++) {
         const voice = bucket.voices[i];
-        if (voice.source === null && voice.isPlaying) {
+        if (voice.isPlaying) {
           try {
             voice.stop();
           } catch {
             /* ignore */
           }
-        }
-        try {
-          voice.stop();
-        } catch {
-          /* ignore */
         }
         try {
           voice.disconnect();

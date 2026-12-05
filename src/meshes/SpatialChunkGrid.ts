@@ -13,8 +13,8 @@ export class SpatialChunkGrid {
   public readonly chunkMinZ: Float32Array;
   public readonly chunkMaxZ: Float32Array;
   public readonly chunkVisible: Uint8Array;
-  public readonly chunkAiActiveCount: Uint16Array;
-  public readonly chunkCompactLodCount: Uint16Array;
+  public readonly chunkAiActiveCount: Uint32Array;
+  public readonly chunkCompactLodCount: Uint32Array;
 
   private readonly cols: number;
   private readonly halfWorld: number;
@@ -34,7 +34,7 @@ export class SpatialChunkGrid {
     const worldSize = this.halfWorld * 2;
     this.cols = Math.max(1, Math.ceil(worldSize / this.chunkSize));
     this.chunkCount = this.cols * this.cols;
-    // Центрированный грид: узел (0, 0) мира лежит в центре центрального чанка.
+    // Centered grid: world origin (0, 0) sits at the center of the middle chunk.
     this.origin = -this.cols * this.chunkSize * 0.5;
 
     this.chunkHead = new Int32Array(this.chunkCount);
@@ -50,8 +50,8 @@ export class SpatialChunkGrid {
     this.chunkMinZ = new Float32Array(this.chunkCount);
     this.chunkMaxZ = new Float32Array(this.chunkCount);
     this.chunkVisible = new Uint8Array(this.chunkCount);
-    this.chunkAiActiveCount = new Uint16Array(this.chunkCount);
-    this.chunkCompactLodCount = new Uint16Array(this.chunkCount);
+    this.chunkAiActiveCount = new Uint32Array(this.chunkCount);
+    this.chunkCompactLodCount = new Uint32Array(this.chunkCount);
 
     for (let cz = 0; cz < this.cols; cz++) {
       for (let cx = 0; cx < this.cols; cx++) {
