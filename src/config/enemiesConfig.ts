@@ -48,7 +48,7 @@ export const ENEMY_DEFS: readonly EnemyDef[] = [
     attackSoundPath: "assets/sounds/soldierAttack.mp3",
     targetHeight: 1.85,
     attackRange: 12.0,
-    lodDistances: [14, 28, 46, 70],
+    lodDistances: [14, 28, 46, 90],
     clipAliases: {
       dance: ["dance", "idle"],
       chase: ["run", "walk"],
@@ -68,7 +68,7 @@ export const ENEMY_DEFS: readonly EnemyDef[] = [
     attackSoundPath: "assets/sounds/mutantAttack.mp3",
     targetHeight: 1.95,
     attackRange: 2.0,
-    lodDistances: [12, 24, 40, 62],
+    lodDistances: [12, 24, 40, 90],
     clipAliases: {
       dance: ["dance", "idle"],
       chase: ["run", "walk"],
@@ -88,7 +88,7 @@ export const ENEMY_DEFS: readonly EnemyDef[] = [
     attackSoundPath: "assets/sounds/zombieAttack.mp3",
     targetHeight: 1.85,
     attackRange: 2.7,
-    lodDistances: [11, 22, 38, 58],
+    lodDistances: [11, 22, 38, 90],
     clipAliases: {
       dance: ["dance", "idle"],
       chase: ["run", "walk"],

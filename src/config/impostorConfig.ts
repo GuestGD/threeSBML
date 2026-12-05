@@ -17,8 +17,8 @@ export const IMPOSTOR_CONFIG = {
     chase: 6,
     attack: 6,
   } as Readonly<Record<EnemyAnimState, number>>,
-  /** World-space quad size multiplier relative to enemy targetHeight */
-  quadSizeFactor: 1.38,
+  /** World-space quad size multiplier relative to enemy targetHeight (extra margin prevents mip bleed) */
+  quadSizeFactor: 1.42,
   /** Orthographic baking camera distance and frustum depth */
   bakeCameraDistance: 10,
   bakeCameraNear: 0.1,
@@ -27,9 +27,11 @@ export const IMPOSTOR_CONFIG = {
   bakeSourceLod: 1,
   /** Neutral mid-tone RGB used as transparent clear color to prevent dark outline halos */
   bakeClearColor: 0x6e6a62,
-  /** Alpha cutout threshold in impostor fragment shader */
-  alphaTest: 0.5,
-  /** Sub-texel inset to prevent bilinear filtering bleed across atlas cells */
+  /** Alpha cutout threshold in impostor fragment shader (compensated for mip thinning) */
+  alphaTest: 0.38,
+  /** Mipmap LOD bias for crisp silhouettes at distance */
+  mipBias: -0.5,
+  /** Sub-texel inset to prevent bilinear filtering bleed across view cells inside a layer */
   atlasTexelPad: 0.5,
   /** Resource names */
   names: {

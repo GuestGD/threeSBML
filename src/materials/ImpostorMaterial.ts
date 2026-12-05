@@ -38,12 +38,11 @@ export function createImpostorMaterial(
       CLIP_DESC_COUNT: clipDescCount,
       AZIMUTH_COUNT: atlas.azimuthCount,
       ELEVATION_COUNT: atlas.elevationsDeg.length,
-      ATLAS_COLS: atlas.atlasCols,
-      ATLAS_ROWS: atlas.atlasRows,
-      ATLAS_WIDTH: atlas.atlasWidth,
-      ATLAS_HEIGHT: atlas.atlasHeight,
+      LAYER_WIDTH: atlas.layerWidth,
+      LAYER_HEIGHT: atlas.layerHeight,
       ELEV_SWITCH_DEG: toGlslFloat(IMPOSTOR_CONFIG.elevationSwitchDeg),
       ALPHA_TEST: toGlslFloat(IMPOSTOR_CONFIG.alphaTest),
+      MIP_BIAS: toGlslFloat(IMPOSTOR_CONFIG.mipBias),
       ATLAS_TEXEL_PAD: toGlslFloat(IMPOSTOR_CONFIG.atlasTexelPad),
       MIN_PLAY_DUR: toGlslFloat(ANIMATION_CONFIG.minPlaybackDurationSec),
     },
@@ -56,6 +55,7 @@ uniform vec4 uClipDesc[CLIP_DESC_COUNT];
 uniform vec2 uTypeBounds[TYPE_COUNT];
 
 varying vec2 vAtlasUv;
+flat varying int vAtlasLayer;
 
 void main() {
   vec3 basePos = aInstancePosScale.xyz;
@@ -104,28 +104,23 @@ void main() {
     ? int(floor(fract(rawProg) * float(frameCount)))
     : int(floor(clamp(rawProg, 0.0, 1.0) * float(max(0, frameCount - 1)) + 0.5));
   frameStep = clamp(frameStep, 0, max(0, frameCount - 1));
-  int globalFrame = int(desc.x + 0.5) + frameStep;
+  vAtlasLayer = int(desc.x + 0.5) + frameStep;
 
-  int viewIdx = elIdx * AZIMUTH_COUNT + azIdx;
-  int cellIdx = globalFrame * (AZIMUTH_COUNT * ELEVATION_COUNT) + viewIdx;
-  int col = cellIdx % ATLAS_COLS;
-  int row = cellIdx / ATLAS_COLS;
-
-  vec2 cellScale = vec2(1.0 / float(ATLAS_COLS), 1.0 / float(ATLAS_ROWS));
-  vec2 cellOrigin = vec2(float(col), float(row)) * cellScale;
-  vec2 texelPad = vec2(ATLAS_TEXEL_PAD) / vec2(float(ATLAS_WIDTH), float(ATLAS_HEIGHT));
+  vec2 cellScale = vec2(1.0 / float(AZIMUTH_COUNT), 1.0 / float(ELEVATION_COUNT));
+  vec2 cellOrigin = vec2(float(azIdx), float(elIdx)) * cellScale;
+  vec2 texelPad = vec2(ATLAS_TEXEL_PAD) / vec2(float(LAYER_WIDTH), float(LAYER_HEIGHT));
   vAtlasUv = cellOrigin + texelPad + uv * (cellScale - 2.0 * texelPad);
 }
 `,
     fragmentShader: /* glsl */ `
-uniform sampler2D uAtlas;
+uniform highp sampler2DArray uAtlas;
 varying vec2 vAtlasUv;
+flat varying int vAtlasLayer;
 
 void main() {
-  vec4 texel = texture2D(uAtlas, vAtlasUv);
+  vec4 texel = texture(uAtlas, vec3(vAtlasUv, float(vAtlasLayer)), MIP_BIAS);
   if (texel.a < ALPHA_TEST) discard;
   gl_FragColor = vec4(texel.rgb, 1.0);
-  #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }
 `,
@@ -133,6 +128,6 @@ void main() {
     depthWrite: true,
     depthTest: true,
     side: THREE.DoubleSide,
-    toneMapped: true,
+    toneMapped: false,
   });
 }
