@@ -664,7 +664,10 @@ function prepareLodGeometry(
   if (srcIndexAttr) {
     indexAttr = srcIndexAttr.clone();
   } else {
-    const seq = new Uint32Array(vertCount);
+    const seq =
+      vertCount <= 65535
+        ? new Uint16Array(vertCount)
+        : new Uint32Array(vertCount);
     for (let i = 0; i < vertCount; i++) seq[i] = i;
     indexAttr = new THREE.BufferAttribute(seq, 1);
   }

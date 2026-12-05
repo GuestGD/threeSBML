@@ -158,6 +158,59 @@ export class EnemySystem {
     return raw < 0 ? 0 : raw > 1 ? 1 : raw;
   }
 
+  private buildSeparationGrid(
+    activeChunkCount: number,
+    sepRadius: number,
+    invSepCell: number,
+    frameId: number,
+  ): void {
+    const chunks = this.mesh.chunks;
+    const posX = this.mesh.posX;
+    const posZ = this.mesh.posZ;
+    const cols = chunks.cols;
+    const chunkSpan = Math.max(1, Math.ceil(sepRadius / chunks.chunkSize));
+    let sepChunkCount = 0;
+
+    for (let a = 0; a < activeChunkCount; a++) {
+      const c = this.activeChunks[a];
+      const cx = c % cols;
+      const cz = (c / cols) | 0;
+      const minNx = Math.max(0, cx - chunkSpan);
+      const maxNx = Math.min(cols - 1, cx + chunkSpan);
+      const minNz = Math.max(0, cz - chunkSpan);
+      const maxNz = Math.min(cols - 1, cz + chunkSpan);
+      for (let nz = minNz; nz <= maxNz; nz++) {
+        const rowOffset = nz * cols;
+        for (let nx = minNx; nx <= maxNx; nx++) {
+          const nc = rowOffset + nx;
+          if (
+            chunks.chunkHead[nc] === -1 ||
+            this.sepChunkStamp[nc] === frameId
+          ) {
+            continue;
+          }
+          this.sepChunkStamp[nc] = frameId;
+          this.sepChunks[sepChunkCount++] = nc;
+        }
+      }
+    }
+
+    this.sepHead.fill(-1);
+    for (let s = 0; s < sepChunkCount; s++) {
+      let p = chunks.chunkHead[this.sepChunks[s]];
+      while (p >= 0) {
+        const cellX = Math.floor(posX[p] * invSepCell);
+        const cellZ = Math.floor(posZ[p] * invSepCell);
+        const bucket =
+          (Math.imul(cellX, 73856093) ^ Math.imul(cellZ, 19349663)) &
+          SEP_HASH_MASK;
+        this.sepNext[p] = this.sepHead[bucket];
+        this.sepHead[bucket] = p;
+        p = chunks.nextInChunk[p];
+      }
+    }
+  }
+
   public update(dt: number, playerPos: THREE.Vector3): void {
     const safeDt = Math.min(dt, ANIMATION_CONFIG.maxFrameDt);
     const px = playerPos.x;
@@ -218,48 +271,7 @@ export class EnemySystem {
     const invSepCell = 1 / sepRadius;
     const maxSepStep = aiCfg.separationSpeed * safeDt;
     const maxSepChecks = aiCfg.maxSeparationChecks;
-
-    const cols = chunks.cols;
-    const chunkSpan = Math.max(1, Math.ceil(sepRadius / chunks.chunkSize));
-    let sepChunkCount = 0;
-    for (let a = 0; a < activeChunkCount; a++) {
-      const c = this.activeChunks[a];
-      const cx = c % cols;
-      const cz = (c / cols) | 0;
-      const minNx = Math.max(0, cx - chunkSpan);
-      const maxNx = Math.min(cols - 1, cx + chunkSpan);
-      const minNz = Math.max(0, cz - chunkSpan);
-      const maxNz = Math.min(cols - 1, cz + chunkSpan);
-      for (let nz = minNz; nz <= maxNz; nz++) {
-        const rowOffset = nz * cols;
-        for (let nx = minNx; nx <= maxNx; nx++) {
-          const nc = rowOffset + nx;
-          if (
-            chunks.chunkHead[nc] === -1 ||
-            this.sepChunkStamp[nc] === frameId
-          ) {
-            continue;
-          }
-          this.sepChunkStamp[nc] = frameId;
-          this.sepChunks[sepChunkCount++] = nc;
-        }
-      }
-    }
-
-    this.sepHead.fill(-1);
-    for (let s = 0; s < sepChunkCount; s++) {
-      let p = chunks.chunkHead[this.sepChunks[s]];
-      while (p >= 0) {
-        const cellX = Math.floor(posX[p] * invSepCell);
-        const cellZ = Math.floor(posZ[p] * invSepCell);
-        const bucket =
-          (Math.imul(cellX, 73856093) ^ Math.imul(cellZ, 19349663)) &
-          SEP_HASH_MASK;
-        this.sepNext[p] = this.sepHead[bucket];
-        this.sepHead[bucket] = p;
-        p = chunks.nextInChunk[p];
-      }
-    }
+    let sepGridBuilt = false;
 
     for (let a = 0; a < activeChunkCount; a++) {
       const c = this.activeChunks[a];
@@ -430,8 +442,12 @@ export class EnemySystem {
           this.aiActiveFlag[i] = newAiActive ? 1 : 0;
           chunks.setAiActive(i, newAiActive ? 1 : -1);
         }
-const postState = this.state[i];
+        const postState = this.state[i];
         if (postState === STATE_CHASE || postState === STATE_ATTACK) {
+          if (!sepGridBuilt) {
+            this.buildSeparationGrid(activeChunkCount, sepRadius, invSepCell, frameId);
+            sepGridBuilt = true;
+          }
           let repX = 0;
           let repZ = 0;
           const ex = posX[i];

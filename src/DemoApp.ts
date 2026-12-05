@@ -209,6 +209,7 @@ export class DemoApp {
         GRID_CONFIG.spacing,
         this.device.isTouch,
         groundSize,
+        hill,
       );
       currentBatchedMesh = batchedMesh;
 

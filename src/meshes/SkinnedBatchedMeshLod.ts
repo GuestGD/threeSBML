@@ -14,7 +14,7 @@ import {
   ENEMY_ANIM_STATES,
 } from "../config/enemiesConfig";
 import { LOD_CONFIG } from "../config/lodConfig";
-import { HILL_CONFIG, computeEnemyGridDimensions } from "../config/worldConfig";
+import { computeEnemyGridDimensions } from "../config/worldConfig";
 import {
   getLodInfluenceCount,
   resolveLodDistances,
@@ -22,6 +22,7 @@ import {
 } from "../animation/SkeletonAnimationBaker";
 import { BonePoseBlender } from "../animation/BonePoseBlender";
 import { createBatchedSkinnedMaterial } from "../materials/BatchedSkinnedMaterial";
+import type { HillShape } from "../world/Terrain";
 import { SpatialChunkGrid } from "./SpatialChunkGrid";
 
 export interface GridLayoutInfo {
@@ -31,8 +32,6 @@ export interface GridLayoutInfo {
   gridDepth: number;
   totalEnemies: number;
 }
-
-const UP_AXIS = new THREE.Vector3(0, 1, 0);
 
 /**
  * In-place Hoare Quickselect: partitions `order[0..count-1]` so that the `k`
@@ -178,9 +177,6 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
   private readonly dirtyMatrixList: Int32Array;
   private dirtyMatrixCount = 0;
 
-  private readonly _tempPos = new THREE.Vector3();
-  private readonly _tempQuat = new THREE.Quaternion();
-  private readonly _tempScale = new THREE.Vector3();
   private readonly _tempMat = new THREE.Matrix4();
   private readonly _chunkBox = new THREE.Box3();
   private readonly _projScreenMatrix = new THREE.Matrix4();
@@ -201,6 +197,7 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
     spacing: number,
     isTouch: boolean,
     minWorldSize = 0,
+    hill?: HillShape,
   ) {
     super();
 
@@ -218,6 +215,7 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
       gridWidth,
       gridDepth,
       minWorldSize,
+      hill,
     );
 
     let maxLod = 1;
@@ -461,10 +459,7 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
 
       this.chunks.insert(i, x, z);
 
-      this._tempPos.set(x, this.footOffset[i], z);
-      this._tempQuat.setFromAxisAngle(UP_AXIS, 0);
-      this._tempScale.setScalar(this.scaleVal[i]);
-      this._tempMat.compose(this._tempPos, this._tempQuat, this._tempScale);
+      this.writeTransformMatrix(i);
       this.lodMeshes[this.bgLod].setMatrixAt(i, this._tempMat);
       this.matrixDirty[i] = 0;
 
@@ -504,11 +499,38 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
     this.setBgVisible(enemyId, this.chunks.chunkVisible[chunkId] === 1);
   }
 
+  private writeTransformMatrix(id: number): void {
+    const angle = this.rotY[id];
+    const s = this.scaleVal[id];
+    const cs = Math.cos(angle) * s;
+    const sn = Math.sin(angle) * s;
+    const te = this._tempMat.elements;
+    te[0] = cs;
+    te[1] = 0;
+    te[2] = -sn;
+    te[3] = 0;
+    te[4] = 0;
+    te[5] = s;
+    te[6] = 0;
+    te[7] = 0;
+    te[8] = sn;
+    te[9] = 0;
+    te[10] = cs;
+    te[11] = 0;
+    te[12] = this.posX[id];
+    te[13] = this.posY[id] + this.footOffset[id];
+    te[14] = this.posZ[id];
+    te[15] = 1;
+  }
+
   private setBgVisible(enemyId: number, visible: boolean): void {
     const v = visible ? 1 : 0;
     if (this.bgVisible[enemyId] === v) return;
     this.bgVisible[enemyId] = v;
     this.lodMeshes[this.bgLod].setVisibleAt(enemyId, visible);
+    if (visible && this.bgMatrixDirty[enemyId] === 1) {
+      this.queueMatrixSync(enemyId);
+    }
   }
 
   private markCompactAnimTexelDirty(lod: number, slot: number): void {
@@ -558,7 +580,12 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
 
   public markTransformDirty(instanceId: number): void {
     this.bgMatrixDirty[instanceId] = 1;
-    this.queueMatrixSync(instanceId);
+    if (
+      this.currentLod[instanceId] < this.bgLod ||
+      this.bgVisible[instanceId] === 1
+    ) {
+      this.queueMatrixSync(instanceId);
+    }
   }
 
   public advanceTime(dt: number): void {
@@ -629,22 +656,17 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
       const id = this.dirtyMatrixList[k];
       this.matrixDirty[id] = 0;
 
-      this._tempPos.set(
-        this.posX[id],
-        this.posY[id] + this.footOffset[id],
-        this.posZ[id],
-      );
-      this._tempQuat.setFromAxisAngle(UP_AXIS, this.rotY[id]);
-      this._tempScale.setScalar(this.scaleVal[id]);
-      this._tempMat.compose(this._tempPos, this._tempQuat, this._tempScale);
-
       const lod = this.currentLod[id];
       if (lod === this.bgLod) {
-        this.lodMeshes[lod].setMatrixAt(id, this._tempMat);
-        this.bgMatrixDirty[id] = 0;
+        if (this.bgVisible[id] === 1) {
+          this.writeTransformMatrix(id);
+          this.lodMeshes[lod].setMatrixAt(id, this._tempMat);
+          this.bgMatrixDirty[id] = 0;
+        }
       } else {
         const slot = this.assignedSlot[id];
         if (slot >= 0) {
+          this.writeTransformMatrix(id);
           this.lodMeshes[lod].setMatrixAt(slot, this._tempMat);
         }
       }
@@ -716,7 +738,6 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
       LOD_CONFIG.hysteresisFactor,
     );
     const minChunkY = LOD_CONFIG.chunkMinY;
-    const maxChunkY = HILL_CONFIG.height + LOD_CONFIG.maxEnemyHeightMargin;
 
     this.candCount.fill(0);
     this.candUseOrder.fill(0);
@@ -729,7 +750,11 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
       }
 
       this._chunkBox.min.set(this.chunks.chunkMinX[c], minChunkY, this.chunks.chunkMinZ[c]);
-      this._chunkBox.max.set(this.chunks.chunkMaxX[c], maxChunkY, this.chunks.chunkMaxZ[c]);
+      this._chunkBox.max.set(
+        this.chunks.chunkMaxX[c],
+        this.chunks.chunkMaxY[c],
+        this.chunks.chunkMaxZ[c],
+      );
       const inFrustum = this._frustum.intersectsBox(this._chunkBox);
       const chunkDistSq = this.chunks.distSqToChunk(c, cx, cz);
       const prevVisible = this.chunks.chunkVisible[c] === 1;
@@ -751,7 +776,6 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
               this.currentLod[i] = bgLod;
               this.syncEnemyToBgAnimData(i);
               this.setBgVisible(i, inFrustum);
-              if (this.bgMatrixDirty[i] === 1) this.queueMatrixSync(i);
             } else if (inFrustum !== prevVisible) {
               this.setBgVisible(i, inFrustum);
             }
@@ -817,7 +841,6 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
           this.currentLod[i] = bgLod;
           this.syncEnemyToBgAnimData(i);
           this.setBgVisible(i, true);
-          if (this.bgMatrixDirty[i] === 1) this.queueMatrixSync(i);
         }
         i = next;
       }
@@ -851,7 +874,6 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
             this.currentLod[idx] = bgLod;
             this.syncEnemyToBgAnimData(idx);
             this.setBgVisible(idx, true);
-            if (this.bgMatrixDirty[idx] === 1) this.queueMatrixSync(idx);
           }
         }
       } else {

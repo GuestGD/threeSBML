@@ -326,10 +326,11 @@ export class BonePoseBlender {
 
       const qLen = Math.sqrt(qx * qx + qy * qy + qz * qz + qw * qw);
       if (qLen > 0) {
-        qx /= qLen;
-        qy /= qLen;
-        qz /= qLen;
-        qw /= qLen;
+        const invQLen = 1 / qLen;
+        qx *= invQLen;
+        qy *= invQLen;
+        qz *= invQLen;
+        qw *= invQLen;
       }
 
       const out = dstBase + bone * BONE_TEX_FLOATS_PER_BONE;

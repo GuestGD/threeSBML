@@ -1,5 +1,6 @@
 import { LOD_CONFIG } from "../config/lodConfig";
 import { GRID_CONFIG } from "../config/worldConfig";
+import type { HillShape } from "../world/Terrain";
 
 export class SpatialChunkGrid {
   public readonly chunkCount: number;
@@ -12,6 +13,7 @@ export class SpatialChunkGrid {
   public readonly chunkMaxX: Float32Array;
   public readonly chunkMinZ: Float32Array;
   public readonly chunkMaxZ: Float32Array;
+  public readonly chunkMaxY: Float32Array;
   public readonly chunkVisible: Uint8Array;
   public readonly chunkAiActiveCount: Uint32Array;
   public readonly chunkCompactLodCount: Uint32Array;
@@ -25,6 +27,7 @@ export class SpatialChunkGrid {
     gridWidth: number,
     gridDepth: number,
     minWorldSize = 0,
+    hill?: HillShape,
   ) {
     this.chunkSize = LOD_CONFIG.chunkSize;
     this.halfWorld = Math.max(
@@ -49,9 +52,12 @@ export class SpatialChunkGrid {
     this.chunkMaxX = new Float32Array(this.chunkCount);
     this.chunkMinZ = new Float32Array(this.chunkCount);
     this.chunkMaxZ = new Float32Array(this.chunkCount);
+    this.chunkMaxY = new Float32Array(this.chunkCount);
     this.chunkVisible = new Uint8Array(this.chunkCount);
     this.chunkAiActiveCount = new Uint32Array(this.chunkCount);
     this.chunkCompactLodCount = new Uint32Array(this.chunkCount);
+
+    const hillRadiusSq = hill && hill.radius > 0 ? hill.radius * hill.radius : 0;
 
     for (let cz = 0; cz < this.cols; cz++) {
       for (let cx = 0; cx < this.cols; cx++) {
@@ -60,6 +66,19 @@ export class SpatialChunkGrid {
         this.chunkMaxX[id] = this.origin + (cx + 1) * this.chunkSize;
         this.chunkMinZ[id] = this.origin + cz * this.chunkSize;
         this.chunkMaxZ[id] = this.origin + (cz + 1) * this.chunkSize;
+
+        if (hill && hillRadiusSq > 0) {
+          const dSq = this.distSqToChunk(id, hill.centerX, hill.centerZ);
+          if (dSq < hillRadiusSq) {
+            const t = 1 - Math.sqrt(dSq) / hill.radius;
+            const maxTerrainY = hill.height * t * t * (3 - 2 * t);
+            this.chunkMaxY[id] = maxTerrainY + LOD_CONFIG.maxEnemyHeightMargin;
+          } else {
+            this.chunkMaxY[id] = LOD_CONFIG.maxEnemyHeightMargin;
+          }
+        } else {
+          this.chunkMaxY[id] = LOD_CONFIG.maxEnemyHeightMargin;
+        }
       }
     }
   }

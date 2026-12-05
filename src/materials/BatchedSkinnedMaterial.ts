@@ -202,13 +202,16 @@ void fetchBone(int boneIndex, int row, out vec4 q, out vec3 t) {
   vec4 gq;
   vec3 gt;
   mat3 gMat;
-  vec3 skinnedNormal = vec3(0.0);
-  vec3 skinnedPos = vec3(0.0);
 
   fetchBone(int(${attrs.skinIndex}.x + 0.5), g_row, gq, gt);
   gMat = quatToMat3(gq);
-  skinnedNormal += (gMat * objectNormal) * ${attrs.skinWeight}.x;
-  skinnedPos += (gMat * position + gt) * ${attrs.skinWeight}.x;
+  #if ${d.skinInfluences} == 1
+    vec3 skinnedNormal = gMat * objectNormal;
+    vec3 skinnedPos = gMat * position + gt;
+  #else
+    vec3 skinnedNormal = (gMat * objectNormal) * ${attrs.skinWeight}.x;
+    vec3 skinnedPos = (gMat * position + gt) * ${attrs.skinWeight}.x;
+  #endif
   #if ${d.skinInfluences} >= 2
     if (${attrs.skinWeight}.y > 0.0) {
       fetchBone(int(${attrs.skinIndex}.y + 0.5), g_row, gq, gt);
@@ -267,10 +270,13 @@ void fetchBone(int boneIndex, int row, out vec4 q, out vec3 t) {
 
   vec4 gq;
   vec3 gt;
-  vec3 skinnedPos = vec3(0.0);
 
   fetchBone(int(${attrs.skinIndex}.x + 0.5), g_row, gq, gt);
-  skinnedPos += (rotateByQuat(gq, position) + gt) * ${attrs.skinWeight}.x;
+  #if ${d.skinInfluences} == 1
+    vec3 skinnedPos = rotateByQuat(gq, position) + gt;
+  #else
+    vec3 skinnedPos = (rotateByQuat(gq, position) + gt) * ${attrs.skinWeight}.x;
+  #endif
   #if ${d.skinInfluences} >= 2
     if (${attrs.skinWeight}.y > 0.0) {
       fetchBone(int(${attrs.skinIndex}.y + 0.5), g_row, gq, gt);
