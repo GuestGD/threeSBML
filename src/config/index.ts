@@ -4,6 +4,7 @@ export * from "./assetsConfig";
 export * from "./audioConfig";
 export * from "./controlsConfig";
 export * from "./enemiesConfig";
+export * from "./impostorConfig";
 export * from "./lodConfig";
 export * from "./rendererConfig";
 export * from "./uiConfig";

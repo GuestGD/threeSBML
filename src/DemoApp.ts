@@ -10,6 +10,10 @@ import {
   bakeCombinedEnemyAnimations,
   type CombinedBakedAnimations,
 } from "./animation/SkeletonAnimationBaker";
+import {
+  bakeImpostorAtlas,
+  type BakedImpostorAtlas,
+} from "./animation/ImpostorAtlasBaker";
 import { SkinnedBatchedMeshLod } from "./meshes/SkinnedBatchedMeshLod";
 import { createDemoScene, type DemoSceneHandle } from "./world/SceneSetup";
 import { PlayerController } from "./systems/PlayerController";
@@ -38,6 +42,7 @@ export class DemoApp {
 
   private cachedAssets: LoadedAssets | null = null;
   private cachedBaked: CombinedBakedAnimations | null = null;
+  private cachedImpostorAtlas: BakedImpostorAtlas | null = null;
   private session: ActiveSession | null = null;
   private startToken = 0;
   private rafId = 0;
@@ -188,6 +193,22 @@ export class DemoApp {
       }
       currentBaked = baked;
 
+      let impostorAtlas = this.cachedImpostorAtlas;
+      if (!impostorAtlas) {
+        this.ui.setLoading(true, UI_CONFIG.strings.bakingImpostorsStatus);
+        await new Promise<void>((resolve) =>
+          requestAnimationFrame(() => resolve()),
+        );
+        if (token !== this.startToken || this.disposed) return;
+
+        impostorAtlas = bakeImpostorAtlas(
+          this.renderer,
+          baked,
+          assets.enemiesDiffuseArray,
+        );
+        this.cachedImpostorAtlas = impostorAtlas;
+      }
+
       const gridDims = computeEnemyGridDimensions(
         enemiesPerType,
         ENEMY_DEFS.length,
@@ -210,6 +231,7 @@ export class DemoApp {
         this.device.isTouch,
         groundSize,
         hill,
+        impostorAtlas,
       );
       currentBatchedMesh = batchedMesh;
 
@@ -441,6 +463,11 @@ export class DemoApp {
     if (this.cachedAssets) {
       this.cachedAssets.dispose();
       this.cachedAssets = null;
+    }
+
+    if (this.cachedImpostorAtlas) {
+      this.cachedImpostorAtlas.dispose();
+      this.cachedImpostorAtlas = null;
     }
 
     if (this.cachedBaked) {

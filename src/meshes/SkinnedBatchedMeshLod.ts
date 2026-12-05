@@ -13,6 +13,7 @@ import {
   ANIM_STATE_INDEX,
   ENEMY_ANIM_STATES,
 } from "../config/enemiesConfig";
+import { IMPOSTOR_CONFIG } from "../config/impostorConfig";
 import { LOD_CONFIG } from "../config/lodConfig";
 import { computeEnemyGridDimensions } from "../config/worldConfig";
 import {
@@ -20,8 +21,10 @@ import {
   resolveLodDistances,
   type CombinedBakedAnimations,
 } from "../animation/SkeletonAnimationBaker";
+import type { BakedImpostorAtlas } from "../animation/ImpostorAtlasBaker";
 import { BonePoseBlender } from "../animation/BonePoseBlender";
 import { createBatchedSkinnedMaterial } from "../materials/BatchedSkinnedMaterial";
+import { createImpostorMaterial } from "../materials/ImpostorMaterial";
 import type { HillShape } from "../world/Terrain";
 import { SpatialChunkGrid } from "./SpatialChunkGrid";
 
@@ -166,13 +169,16 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
   private readonly freeTop: number[] = [];
   private readonly crossfadeByLod: Uint8Array;
 
-  private readonly bgInstanceDataArray!: Float32Array;
-  private readonly bgInstanceDataTexture!: THREE.DataTexture;
-  private readonly bgRowMinCol!: Int16Array;
-  private readonly bgRowMaxCol!: Int16Array;
-  private bgHasDirtyRows = false;
+  private readonly impostorAtlas: BakedImpostorAtlas;
+  private readonly impostorGeometry: THREE.InstancedBufferGeometry;
+  private readonly impostorMaterial: THREE.ShaderMaterial;
+  private readonly impostorMesh: THREE.Mesh;
+  private readonly impostorPosData: Float32Array;
+  private readonly impostorAnimData: Float32Array;
+  private readonly impostorPosAttr: THREE.InstancedBufferAttribute;
+  private readonly impostorAnimAttr: THREE.InstancedBufferAttribute;
+  private impostorDirty = true;
   private readonly bgVisible: Uint8Array;
-  private readonly bgMatrixDirty: Uint8Array;
 
   private readonly dirtyMatrixList: Int32Array;
   private dirtyMatrixCount = 0;
@@ -196,8 +202,9 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
     enemiesPerType: number,
     spacing: number,
     isTouch: boolean,
-    minWorldSize = 0,
-    hill?: HillShape,
+    minWorldSize: number,
+    hill: HillShape | undefined,
+    impostorAtlas: BakedImpostorAtlas,
   ) {
     super();
 
@@ -205,6 +212,7 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
     const totalEnemies = enemiesPerType * typeCount;
     this.totalEnemies = totalEnemies;
     this.boneTexture = baked.boneTexture;
+    this.impostorAtlas = impostorAtlas;
 
     const gridDims = computeEnemyGridDimensions(enemiesPerType, typeCount, spacing);
     const { cols, rows, gridWidth, gridDepth } = gridDims;
@@ -218,23 +226,24 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
       hill,
     );
 
-    let maxLod = 1;
+    let maxMeshLod = 1;
     for (let t = 0; t < typeCount; t++) {
-      maxLod = Math.max(maxLod, baked.rigs[t].lodGeometries.length);
+      maxMeshLod = Math.max(maxMeshLod, baked.rigs[t].lodGeometries.length);
     }
-    this.bgLod = maxLod - 1;
+    this.bgLod = maxMeshLod;
+    const totalLods = maxMeshLod + 1;
 
     this.candUseOrder = new Uint8Array(Math.max(1, this.bgLod));
     this.candCount = new Int32Array(Math.max(1, this.bgLod));
     this.acceptedCount = new Int32Array(Math.max(1, this.bgLod));
     this.compactHasDirtyRows = new Uint8Array(Math.max(1, this.bgLod));
-    this.crossfadeByLod = new Uint8Array(maxLod);
+    this.crossfadeByLod = new Uint8Array(totalLods);
 
     this.lodDistSqByType = [];
     for (let t = 0; t < typeCount; t++) {
       const resolved = resolveLodDistances(
         baked.rigs[t].def.lodDistances,
-        maxLod,
+        totalLods,
       );
       const distSq = new Float32Array(resolved.length);
       for (let l = 0; l < distSq.length; l++) {
@@ -268,7 +277,7 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
     this.poseBlender = poseBlender;
 
     for (let t = 0; t < typeCount; t++) {
-      this.geomIdByTypeLod.push(new Array<number>(maxLod).fill(-1));
+      this.geomIdByTypeLod.push(new Array<number>(maxMeshLod).fill(-1));
     }
 
     const clipDesc = new Float32Array(typeCount * ANIM_STATE_COUNT * 4);
@@ -290,7 +299,7 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
 
     const tierConfigs = LOD_CONFIG.tiers;
 
-    for (let lod = 0; lod < maxLod; lod++) {
+    for (let lod = 0; lod < maxMeshLod; lod++) {
       let maxVertexCount = 0;
       let maxIndexCount = 0;
       let typesAtLod = 0;
@@ -308,26 +317,19 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
       const tierCfg = tierConfigs[Math.min(lod, tierConfigs.length - 1)];
       const tier = tierCfg.material;
       const influenceCount = getLodInfluenceCount(lod);
-      const isCompact = lod < this.bgLod;
-      const useDynamicPose = isCompact && tierCfg.crossfade;
+      const useDynamicPose = tierCfg.crossfade;
       this.crossfadeByLod[lod] = useDynamicPose ? 1 : 0;
 
       const rawBudget = isTouch ? tierCfg.mobileBudget : tierCfg.desktopBudget;
-      const capacity = isCompact
-        ? Math.min(totalEnemies, rawBudget ?? totalEnemies)
-        : totalEnemies;
+      const capacity = Math.min(totalEnemies, rawBudget ?? totalEnemies);
 
-      const rowCount = isCompact ? capacity : totalEnemies;
-      const texHeight = Math.max(1, Math.ceil(rowCount / INSTANCE_DATA_TEX_WIDTH));
+      const texHeight = Math.max(1, Math.ceil(capacity / INSTANCE_DATA_TEX_WIDTH));
       const dataArray = new Float32Array(INSTANCE_DATA_TEX_WIDTH * texHeight * 4);
-      const texName = isCompact
-        ? `${LOD_CONFIG.names.compactInstanceTexPrefix}${lod}`
-        : LOD_CONFIG.names.bgInstanceTex;
       const instTex = createFloatDataTexture(
         dataArray,
         INSTANCE_DATA_TEX_WIDTH,
         texHeight,
-        texName,
+        LOD_CONFIG.names.compactInstanceTexPrefix + lod,
       );
 
       const material = createBatchedSkinnedMaterial({
@@ -357,7 +359,7 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
       mesh.frustumCulled = false;
       mesh.perObjectFrustumCulled = false;
       mesh.sortObjects = false;
-      mesh.name = `${LOD_CONFIG.names.batchedEnemyPrefix}${lod}`;
+      mesh.name = LOD_CONFIG.names.batchedEnemyPrefix + lod;
 
       let defaultGeomId = -1;
       for (let t = 0; t < typeCount; t++) {
@@ -373,48 +375,75 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
       this.defaultGeomIdByLod.push(defaultGeomId);
       this.add(mesh);
 
-      if (isCompact) {
-        if (useDynamicPose && poseBlender.rowCount < capacity) {
-          console.warn(
-            `[SkinnedBatchedMeshLod] dynamicPoseRows (${poseBlender.rowCount}) is smaller ` +
-              `than LOD${lod} crossfade budget (${capacity}); excess transitions will hard-cut.`,
-          );
-        }
-
-        this.compactCapacity.push(capacity);
-        this.compactInstanceDataArray.push(dataArray);
-        this.compactInstanceDataTexture.push(instTex);
-        this.compactRowMinCol.push(new Int16Array(texHeight).fill(INSTANCE_DATA_TEX_WIDTH));
-        this.compactRowMaxCol.push(new Int16Array(texHeight).fill(-1));
-        this.slotGeometryId.push(new Int32Array(capacity).fill(defaultGeomId));
-        this.freeSlots.push(new Int32Array(capacity));
-        for (let s = 0; s < capacity; s++) this.freeSlots[this.freeSlots.length - 1][s] = capacity - 1 - s;
-        this.freeTop.push(capacity);
-
-        for (let s = 0; s < capacity; s++) {
-          mesh.addInstance(defaultGeomId);
-          mesh.setVisibleAt(s, false);
-        }
-
-        this.candIdx.push(new Int32Array(totalEnemies));
-        this.candDistSq.push(new Float32Array(totalEnemies));
-        this.candOrder.push(new Int32Array(totalEnemies));
-      } else {
-        this.bgInstanceDataArray = dataArray;
-        this.bgInstanceDataTexture = instTex;
-        this.bgRowMinCol = new Int16Array(texHeight).fill(INSTANCE_DATA_TEX_WIDTH);
-        this.bgRowMaxCol = new Int16Array(texHeight).fill(-1);
-
-        for (let i = 0; i < totalEnemies; i++) {
-          const col = i % cols;
-          const typeIdx = col % typeCount;
-          const gid = this.geomIdByTypeLod[typeIdx][lod];
-          const geomId = gid >= 0 ? gid : defaultGeomId;
-          mesh.addInstance(geomId);
-          mesh.setVisibleAt(i, false);
-        }
+      if (useDynamicPose && poseBlender.rowCount < capacity) {
+        console.warn(
+          "[SkinnedBatchedMeshLod] dynamicPoseRows (" + poseBlender.rowCount + ") is smaller " +
+            "than LOD" + lod + " crossfade budget (" + capacity + "); excess transitions will hard-cut.",
+        );
       }
+
+      this.compactCapacity.push(capacity);
+      this.compactInstanceDataArray.push(dataArray);
+      this.compactInstanceDataTexture.push(instTex);
+      this.compactRowMinCol.push(new Int16Array(texHeight).fill(INSTANCE_DATA_TEX_WIDTH));
+      this.compactRowMaxCol.push(new Int16Array(texHeight).fill(-1));
+      this.slotGeometryId.push(new Int32Array(capacity).fill(defaultGeomId));
+      this.freeSlots.push(new Int32Array(capacity));
+      for (let s = 0; s < capacity; s++) this.freeSlots[this.freeSlots.length - 1][s] = capacity - 1 - s;
+      this.freeTop.push(capacity);
+
+      for (let s = 0; s < capacity; s++) {
+        mesh.addInstance(defaultGeomId);
+        mesh.setVisibleAt(s, false);
+      }
+
+      this.candIdx.push(new Int32Array(totalEnemies));
+      this.candDistSq.push(new Float32Array(totalEnemies));
+      this.candOrder.push(new Int32Array(totalEnemies));
     }
+
+    // --- Impostor tier (bgLod): lightweight InstancedBufferGeometry ---
+    const plane = new THREE.PlaneGeometry(1, 1);
+    const impostorGeo = new THREE.InstancedBufferGeometry();
+    impostorGeo.index = plane.index!.clone();
+    impostorGeo.setAttribute(
+      SKINNING_ATTRS.position,
+      plane.getAttribute(SKINNING_ATTRS.position).clone(),
+    );
+    impostorGeo.setAttribute(
+      SKINNING_ATTRS.uv,
+      plane.getAttribute(SKINNING_ATTRS.uv).clone(),
+    );
+    plane.dispose();
+
+    const impostorCapacity = Math.max(1, totalEnemies);
+    this.impostorPosData = new Float32Array(impostorCapacity * 4);
+    this.impostorAnimData = new Float32Array(impostorCapacity * 4);
+    this.impostorPosAttr = new THREE.InstancedBufferAttribute(
+      this.impostorPosData,
+      4,
+    );
+    this.impostorPosAttr.setUsage(THREE.DynamicDrawUsage);
+    this.impostorAnimAttr = new THREE.InstancedBufferAttribute(
+      this.impostorAnimData,
+      4,
+    );
+    this.impostorAnimAttr.setUsage(THREE.DynamicDrawUsage);
+
+    impostorGeo.setAttribute("aInstancePosScale", this.impostorPosAttr);
+    impostorGeo.setAttribute("aInstanceAnim", this.impostorAnimAttr);
+    impostorGeo.instanceCount = 0;
+
+    this.impostorGeometry = impostorGeo;
+    this.impostorMaterial = createImpostorMaterial({
+      atlas: impostorAtlas,
+      typeCount,
+      timeUniform: this.timeUniform,
+    });
+    this.impostorMesh = new THREE.Mesh(impostorGeo, this.impostorMaterial);
+    this.impostorMesh.frustumCulled = false;
+    this.impostorMesh.name = IMPOSTOR_CONFIG.names.impostorMesh;
+    this.add(this.impostorMesh);
 
     this.posX = new Float32Array(totalEnemies);
     this.posY = new Float32Array(totalEnemies);
@@ -427,10 +456,9 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
     this.currentLod = new Uint8Array(totalEnemies);
     this.matrixDirty = new Uint8Array(totalEnemies);
     this.bgVisible = new Uint8Array(totalEnemies);
-    this.bgMatrixDirty = new Uint8Array(totalEnemies);
     this.assignedSlot = new Int32Array(totalEnemies);
     this.assignedSlot.fill(-1);
-    this.lodCounts = new Uint32Array(this.lodMeshes.length);
+    this.lodCounts = new Uint32Array(totalLods);
     this.masterAnimData = new Float32Array(totalEnemies * 4);
     this.dirtyMatrixList = new Int32Array(totalEnemies);
 
@@ -458,9 +486,6 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
       this.currentLod[i] = this.bgLod;
 
       this.chunks.insert(i, x, z);
-
-      this.writeTransformMatrix(i);
-      this.lodMeshes[this.bgLod].setMatrixAt(i, this._tempMat);
       this.matrixDirty[i] = 0;
 
       const base = i * 4;
@@ -468,10 +493,6 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
       this.masterAnimData[base + 1] = 0;
       this.masterAnimData[base + 2] = typeIdx * ANIM_STATE_COUNT + defaultAnimDesc;
       this.masterAnimData[base + 3] = this.texLayer[i];
-      this.bgInstanceDataArray[base + 0] = -1;
-      this.bgInstanceDataArray[base + 1] = 0;
-      this.bgInstanceDataArray[base + 2] = typeIdx * ANIM_STATE_COUNT + defaultAnimDesc;
-      this.bgInstanceDataArray[base + 3] = this.texLayer[i];
     }
 
     this.lodCounts.fill(0);
@@ -527,10 +548,7 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
     const v = visible ? 1 : 0;
     if (this.bgVisible[enemyId] === v) return;
     this.bgVisible[enemyId] = v;
-    this.lodMeshes[this.bgLod].setVisibleAt(enemyId, visible);
-    if (visible && this.bgMatrixDirty[enemyId] === 1) {
-      this.queueMatrixSync(enemyId);
-    }
+    this.impostorDirty = true;
   }
 
   private markCompactAnimTexelDirty(lod: number, slot: number): void {
@@ -543,34 +561,6 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
     this.compactHasDirtyRows[lod] = 1;
   }
 
-  private markBgAnimTexelDirty(enemyId: number): void {
-    const row = enemyId >>> INSTANCE_DATA_TEX_SHIFT;
-    const col = enemyId & INSTANCE_DATA_TEX_MASK;
-    if (col < this.bgRowMinCol[row]) this.bgRowMinCol[row] = col;
-    if (col > this.bgRowMaxCol[row]) this.bgRowMaxCol[row] = col;
-    this.bgHasDirtyRows = true;
-  }
-
-  private syncEnemyToBgAnimData(enemyId: number): void {
-    const base = enemyId * 4;
-    const master = this.masterAnimData;
-    const bg = this.bgInstanceDataArray;
-    const dynRow = this.crossfadeByLod[this.bgLod] === 1 ? master[base + 0] : -1;
-    if (
-      bg[base + 0] === dynRow &&
-      bg[base + 1] === master[base + 1] &&
-      bg[base + 2] === master[base + 2] &&
-      bg[base + 3] === master[base + 3]
-    ) {
-      return;
-    }
-    bg[base + 0] = dynRow;
-    bg[base + 1] = master[base + 1];
-    bg[base + 2] = master[base + 2];
-    bg[base + 3] = master[base + 3];
-    this.markBgAnimTexelDirty(enemyId);
-  }
-
   private queueMatrixSync(instanceId: number): void {
     if (this.matrixDirty[instanceId] === 0) {
       this.matrixDirty[instanceId] = 1;
@@ -579,12 +569,10 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
   }
 
   public markTransformDirty(instanceId: number): void {
-    this.bgMatrixDirty[instanceId] = 1;
-    if (
-      this.currentLod[instanceId] < this.bgLod ||
-      this.bgVisible[instanceId] === 1
-    ) {
+    if (this.currentLod[instanceId] < this.bgLod) {
       this.queueMatrixSync(instanceId);
+    } else if (this.bgVisible[instanceId] === 1) {
+      this.impostorDirty = true;
     }
   }
 
@@ -596,23 +584,20 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
       for (let lod = 0; lod < this.compactInstanceDataTexture.length; lod++) {
         this.compactInstanceDataTexture[lod].clearUpdateRanges();
       }
-      this.bgInstanceDataTexture.clearUpdateRanges();
     }
   }
 
   public primeRender(renderer: THREE.WebGLRenderer): void {
     renderer.initTexture(this.boneTexture);
+    renderer.initTexture(this.impostorAtlas.texture);
     for (let lod = 0; lod < this.compactInstanceDataTexture.length; lod++) {
       renderer.initTexture(this.compactInstanceDataTexture[lod]);
       this.compactRowMinCol[lod].fill(INSTANCE_DATA_TEX_WIDTH);
       this.compactRowMaxCol[lod].fill(-1);
       this.compactHasDirtyRows[lod] = 0;
     }
-    renderer.initTexture(this.bgInstanceDataTexture);
-    this.bgRowMinCol.fill(INSTANCE_DATA_TEX_WIDTH);
-    this.bgRowMaxCol.fill(-1);
-    this.bgHasDirtyRows = false;
     this.instanceTexturePrimed = true;
+    this.impostorMesh.visible = this.impostorGeometry.instanceCount > 0;
   }
 
   public writeInstanceAnim(
@@ -641,13 +626,8 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
         carr[cbase + 3] = texLayer;
         this.markCompactAnimTexelDirty(lod, slot);
       }
-    } else {
-      const bbase = enemyId * 4;
-      this.bgInstanceDataArray[bbase + 0] = dynamicRow;
-      this.bgInstanceDataArray[bbase + 1] = startTime;
-      this.bgInstanceDataArray[bbase + 2] = descriptorIndex;
-      this.bgInstanceDataArray[bbase + 3] = texLayer;
-      this.markBgAnimTexelDirty(enemyId);
+    } else if (this.bgVisible[enemyId] === 1) {
+      this.impostorDirty = true;
     }
   }
 
@@ -657,13 +637,7 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
       this.matrixDirty[id] = 0;
 
       const lod = this.currentLod[id];
-      if (lod === this.bgLod) {
-        if (this.bgVisible[id] === 1) {
-          this.writeTransformMatrix(id);
-          this.lodMeshes[lod].setMatrixAt(id, this._tempMat);
-          this.bgMatrixDirty[id] = 0;
-        }
-      } else {
+      if (lod < this.bgLod) {
         const slot = this.assignedSlot[id];
         if (slot >= 0) {
           this.writeTransformMatrix(id);
@@ -674,8 +648,57 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
     this.dirtyMatrixCount = 0;
   }
 
+  private syncImpostors(): void {
+    if (!this.impostorDirty) return;
+    this.impostorDirty = false;
+
+    let count = 0;
+    const bgLod = this.bgLod;
+    const chunks = this.chunks;
+    const posData = this.impostorPosData;
+    const animData = this.impostorAnimData;
+    const master = this.masterAnimData;
+
+    for (let c = 0; c < chunks.chunkCount; c++) {
+      if (chunks.chunkVisible[c] === 0) continue;
+      let i = chunks.chunkHead[c];
+      while (i >= 0) {
+        if (this.currentLod[i] === bgLod) {
+          const out = count * 4;
+          const mbase = i * 4;
+          posData[out + 0] = this.posX[i];
+          posData[out + 1] = this.posY[i];
+          posData[out + 2] = this.posZ[i];
+          posData[out + 3] = this.rotY[i];
+          animData[out + 0] = master[mbase + 1];
+          animData[out + 1] = master[mbase + 2];
+          animData[out + 2] = this.enemyType[i];
+          animData[out + 3] = 0;
+          count++;
+        }
+        i = chunks.nextInChunk[i];
+      }
+    }
+
+    this.impostorGeometry.instanceCount = count;
+    if (this.instanceTexturePrimed) {
+      this.impostorMesh.visible = count > 0;
+    }
+    if (count > 0) {
+      if (this.instanceTexturePrimed) {
+        this.impostorPosAttr.clearUpdateRanges();
+        this.impostorPosAttr.addUpdateRange(0, count * 4);
+        this.impostorAnimAttr.clearUpdateRanges();
+        this.impostorAnimAttr.addUpdateRange(0, count * 4);
+      }
+      this.impostorPosAttr.needsUpdate = true;
+      this.impostorAnimAttr.needsUpdate = true;
+    }
+  }
+
   public syncRenderData(): void {
     this.syncDirtyMatrices();
+    this.syncImpostors();
     if (!this.instanceTexturePrimed) return;
     for (let lod = 0; lod < this.compactInstanceDataTexture.length; lod++) {
       if (this.compactHasDirtyRows[lod] === 1) {
@@ -686,14 +709,6 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
         );
         this.compactHasDirtyRows[lod] = 0;
       }
-    }
-    if (this.bgHasDirtyRows) {
-      flushDirtyRowRanges(
-        this.bgInstanceDataTexture,
-        this.bgRowMinCol,
-        this.bgRowMaxCol,
-      );
-      this.bgHasDirtyRows = false;
     }
   }
 
@@ -707,7 +722,6 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
     for (let lod = 0; lod < this.compactInstanceDataTexture.length; lod++) {
       this.compactInstanceDataTexture[lod].dispose();
     }
-    this.bgInstanceDataTexture.dispose();
     for (let l = 0; l < this.lodMeshes.length; l++) {
       this.materials[l].dispose();
       this.remove(this.lodMeshes[l]);
@@ -715,6 +729,9 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
     }
     this.lodMeshes.length = 0;
     this.materials.length = 0;
+    this.remove(this.impostorMesh);
+    this.impostorGeometry.dispose();
+    this.impostorMaterial.dispose();
   }
 
   public updateLods(camera: THREE.Camera): void {
@@ -774,7 +791,6 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
                 this.chunks.setCompactLod(i, -1);
               }
               this.currentLod[i] = bgLod;
-              this.syncEnemyToBgAnimData(i);
               this.setBgVisible(i, inFrustum);
             } else if (inFrustum !== prevVisible) {
               this.setBgVisible(i, inFrustum);
@@ -839,7 +855,6 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
             this.chunks.setCompactLod(i, -1);
           }
           this.currentLod[i] = bgLod;
-          this.syncEnemyToBgAnimData(i);
           this.setBgVisible(i, true);
         }
         i = next;
@@ -872,7 +887,6 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
               this.chunks.setCompactLod(idx, -1);
             }
             this.currentLod[idx] = bgLod;
-            this.syncEnemyToBgAnimData(idx);
             this.setBgVisible(idx, true);
           }
         }
@@ -949,4 +963,5 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
       sumCompact += this.lodCounts[lod];
     }
     this.lodCounts[bgLod] = this.totalEnemies - sumCompact;
-  }}
+  }
+}

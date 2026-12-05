@@ -16,6 +16,7 @@ export const UI_CONFIG = {
     loadingAssetsStatus: "Loading assets...",
     loadingProgressLabel: "Loading",
     bakingStatus: "Baking skeletal animations...",
+    bakingImpostorsStatus: "Baking impostor atlas...",
     errorPrefix: "Error:",
     touchHint: "Left stick to move • Drag the right side to look",
     desktopHint:

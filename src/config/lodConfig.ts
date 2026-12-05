@@ -36,7 +36,6 @@ export const LOD_CONFIG = {
   /** Resource name prefixes used by SkinnedBatchedMeshLod */
   names: {
     compactInstanceTexPrefix: "compactInstanceDataLod",
-    bgInstanceTex: "bgInstanceDataTexture",
     batchedEnemyPrefix: "enemyLod",
   },
   /** Declarative description of LOD levels (last applies to all higher levels) */
@@ -54,7 +53,7 @@ export const LOD_CONFIG = {
       mobileBudget: 64,
       material: "standard",
       influences: 2,
-      crossfade: false,
+      crossfade: true,
       ...STANDARD_PBR_DEFAULTS,
     },
     {
@@ -65,12 +64,11 @@ export const LOD_CONFIG = {
       crossfade: false,
     },
     {
-      desktopBudget: null,
-      mobileBudget: null,
-      material: "basic",
+      desktopBudget: 1200,
+      mobileBudget: 400,
+      material: "lambert",
       influences: 1,
       crossfade: false,
-      color: 0xc8c4be,
     },
   ] as readonly LodTierConfig[],
 } as const;
