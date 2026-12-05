@@ -36,25 +36,26 @@ export class MobileGate {
     parent: HTMLElement,
     private canRequestFullscreen = true,
   ) {
+    const classes = UI_CONFIG.classes;
     this.root = document.createElement("div");
-    this.root.className = "mobile-gate hidden";
+    this.root.className = `${classes.mobileGate} ${classes.hidden}`;
     this.root.setAttribute("role", "button");
     this.root.setAttribute("tabindex", "-1");
 
     const card = document.createElement("div");
-    card.className = "mobile-gate-card";
+    card.className = classes.mobileGateCard;
 
     this.icon = document.createElement("div");
-    this.icon.className = "mobile-gate-icon";
+    this.icon.className = classes.mobileGateIcon;
 
     this.title = document.createElement("div");
-    this.title.className = "mobile-gate-title";
+    this.title.className = classes.mobileGateTitle;
 
     this.text = document.createElement("div");
-    this.text.className = "mobile-gate-text";
+    this.text.className = classes.mobileGateText;
 
     this.hint = document.createElement("div");
-    this.hint.className = "mobile-gate-hint";
+    this.hint.className = classes.mobileGateHint;
 
     card.append(this.icon, this.title, this.text, this.hint);
     this.root.appendChild(card);
@@ -73,7 +74,10 @@ export class MobileGate {
     const strings = UI_CONFIG.strings.mobileGate;
     this.icon.innerHTML =
       mode === "rotate" ? ICON_ROTATE : ICON_FULLSCREEN;
-    this.icon.classList.toggle("is-rotating", mode === "rotate");
+    this.icon.classList.toggle(
+      UI_CONFIG.classes.mobileGateRotating,
+      mode === "rotate",
+    );
 
     if (mode === "rotate") {
       this.title.textContent = strings.rotateTitle;
@@ -100,7 +104,7 @@ export class MobileGate {
   }
 
   public setVisible(visible: boolean): void {
-    this.root.classList.toggle("hidden", !visible);
+    this.root.classList.toggle(UI_CONFIG.classes.hidden, !visible);
   }
 
   public dispose(): void {

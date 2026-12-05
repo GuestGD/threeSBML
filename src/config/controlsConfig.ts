@@ -19,9 +19,15 @@ export const PLAYER_CONFIG = {
 
 export const MOBILE_CONFIG = {
   requireFullscreen: true,
+  fullscreenNavigationUI: "hide" as FullscreenNavigationUI,
   lockOrientation: "landscape" as const,
   portraitMediaQuery: "(orientation: portrait)",
   coarsePointerMediaQuery: "(hover: none) and (pointer: coarse)",
+  userAgentPatterns: {
+    ios: /iPhone|iPad|iPod/,
+    mobile: /Android|iPhone|iPad|iPod|Mobile|Silk|Opera Mini|IEMobile/i,
+    iPadDesktop: /Macintosh/i,
+  },
   /** Radius of the virtual joystick base, CSS pixels. */
   joystickRadius: 74,
   /** Knob radius relative to joystick base radius. */

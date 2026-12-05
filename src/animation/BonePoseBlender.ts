@@ -4,6 +4,7 @@ import {
   INVERSE_BIND_MATRIX_STRIDE,
   LOCAL_BONE_STRIDE,
   WORLD_MATRIX_STRIDE,
+  ANIMATION_CONFIG,
 } from "../config/animationConfig";
 import type {
   BakedEnemyRig,
@@ -339,7 +340,7 @@ export class BonePoseBlender {
       this.data[out + 4] = stx;
       this.data[out + 5] = sty;
       this.data[out + 6] = stz;
-      this.data[out + 7] = 1.0;
+      this.data[out + 7] = ANIMATION_CONFIG.translationTexelW;
     }
 
     return this.firstDynamicRow + row;

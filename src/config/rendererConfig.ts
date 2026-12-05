@@ -1,4 +1,8 @@
-import { ACESFilmicToneMapping, type ToneMapping } from "three";
+import {
+  ACESFilmicToneMapping,
+  type EulerOrder,
+  type ToneMapping,
+} from "three";
 
 export const RENDERER_CONFIG = {
   rootElementId: "app",
@@ -9,6 +13,7 @@ export const RENDERER_CONFIG = {
   fov: 60,
   near: 0.1,
   far: 1000,
+  cameraRotationOrder: "YXZ" as EulerOrder,
   toneMapping: ACESFilmicToneMapping as ToneMapping,
   toneMappingExposure: 1.0,
   maxPixelRatioDesktop: 1,

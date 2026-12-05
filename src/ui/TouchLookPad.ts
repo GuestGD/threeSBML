@@ -1,3 +1,4 @@
+import { UI_CONFIG } from "../config/uiConfig";
 /**
  * Right-hand touch area: dragging anywhere in it rotates the camera. Unlike the
  * joystick there is no visible widget, the whole right half acts as a look pad.
@@ -11,8 +12,9 @@ export class TouchLookPad {
   public onLook: ((dx: number, dy: number) => void) | null = null;
 
   constructor(parent: HTMLElement) {
+    const classes = UI_CONFIG.classes;
     this.zone = document.createElement("div");
-    this.zone.className = "look-zone hidden";
+    this.zone.className = `${classes.lookZone} ${classes.hidden}`;
     parent.appendChild(this.zone);
 
     this.zone.addEventListener("pointerdown", this.handlePointerDownBound);
@@ -52,7 +54,7 @@ export class TouchLookPad {
   };
 
   public setVisible(visible: boolean): void {
-    this.zone.classList.toggle("hidden", !visible);
+    this.zone.classList.toggle(UI_CONFIG.classes.hidden, !visible);
     if (!visible) this.pointerId = null;
   }
 

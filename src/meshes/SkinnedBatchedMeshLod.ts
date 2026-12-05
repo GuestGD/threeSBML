@@ -2,9 +2,11 @@ import * as THREE from "three";
 import { AI_CONFIG } from "../config/aiConfig";
 import {
   ANIMATION_CONFIG,
+  DATA_TEXTURE_CONFIG,
   INSTANCE_DATA_TEX_MASK,
   INSTANCE_DATA_TEX_SHIFT,
   INSTANCE_DATA_TEX_WIDTH,
+  SKINNING_ATTRS,
 } from "../config/animationConfig";
 import {
   ANIM_STATE_COUNT,
@@ -75,6 +77,28 @@ export function partitionNearestIndices(
       right = j;
     }
   }
+}
+
+function createFloatDataTexture(
+  data: Float32Array,
+  width: number,
+  height: number,
+  name: string,
+): THREE.DataTexture {
+  const tex = new THREE.DataTexture(
+    data,
+    width,
+    height,
+    DATA_TEXTURE_CONFIG.format,
+    DATA_TEXTURE_CONFIG.type,
+  );
+  tex.name = name;
+  tex.minFilter = DATA_TEXTURE_CONFIG.minFilter;
+  tex.magFilter = DATA_TEXTURE_CONFIG.magFilter;
+  tex.generateMipmaps = DATA_TEXTURE_CONFIG.generateMipmaps;
+  tex.flipY = DATA_TEXTURE_CONFIG.flipY;
+  tex.needsUpdate = true;
+  return tex;
 }
 
 function flushDirtyRowRanges(
@@ -234,7 +258,8 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
         LOD_CONFIG.minHysteresisFactor,
         LOD_CONFIG.hysteresisFactor,
       );
-      maxCompactDistSq = maxThreshold / hysteresis + 1;
+      maxCompactDistSq =
+        maxThreshold / hysteresis + LOD_CONFIG.compactDistMarginSq;
     }
     this.maxCompactDistSq = maxCompactDistSq;
 
@@ -275,7 +300,7 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
         const rigGeos = baked.rigs[t].lodGeometries;
         const geo = rigGeos[Math.min(lod, rigGeos.length - 1)];
         if (!geo) continue;
-        maxVertexCount += geo.getAttribute("position").count;
+        maxVertexCount += geo.getAttribute(SKINNING_ATTRS.position).count;
         const index = geo.index;
         maxIndexCount += index ? index.count : 0;
         typesAtLod++;
@@ -294,42 +319,18 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
         ? Math.min(totalEnemies, rawBudget ?? totalEnemies)
         : totalEnemies;
 
-      let instTex: THREE.DataTexture;
-      let texHeight = 1;
-      let dataArray: Float32Array;
-      if (isCompact) {
-        texHeight = Math.max(1, Math.ceil(capacity / INSTANCE_DATA_TEX_WIDTH));
-        dataArray = new Float32Array(INSTANCE_DATA_TEX_WIDTH * texHeight * 4);
-        instTex = new THREE.DataTexture(
-          dataArray,
-          INSTANCE_DATA_TEX_WIDTH,
-          texHeight,
-          THREE.RGBAFormat,
-          THREE.FloatType,
-        );
-        instTex.name = `${LOD_CONFIG.names.compactInstanceTexPrefix}${lod}`;
-        instTex.minFilter = THREE.NearestFilter;
-        instTex.magFilter = THREE.NearestFilter;
-        instTex.generateMipmaps = false;
-        instTex.flipY = false;
-        instTex.needsUpdate = true;
-      } else {
-        texHeight = Math.max(1, Math.ceil(totalEnemies / INSTANCE_DATA_TEX_WIDTH));
-        dataArray = new Float32Array(INSTANCE_DATA_TEX_WIDTH * texHeight * 4);
-        instTex = new THREE.DataTexture(
-          dataArray,
-          INSTANCE_DATA_TEX_WIDTH,
-          texHeight,
-          THREE.RGBAFormat,
-          THREE.FloatType,
-        );
-        instTex.name = LOD_CONFIG.names.bgInstanceTex;
-        instTex.minFilter = THREE.NearestFilter;
-        instTex.magFilter = THREE.NearestFilter;
-        instTex.generateMipmaps = false;
-        instTex.flipY = false;
-        instTex.needsUpdate = true;
-      }
+      const rowCount = isCompact ? capacity : totalEnemies;
+      const texHeight = Math.max(1, Math.ceil(rowCount / INSTANCE_DATA_TEX_WIDTH));
+      const dataArray = new Float32Array(INSTANCE_DATA_TEX_WIDTH * texHeight * 4);
+      const texName = isCompact
+        ? `${LOD_CONFIG.names.compactInstanceTexPrefix}${lod}`
+        : LOD_CONFIG.names.bgInstanceTex;
+      const instTex = createFloatDataTexture(
+        dataArray,
+        INSTANCE_DATA_TEX_WIDTH,
+        texHeight,
+        texName,
+      );
 
       const material = createBatchedSkinnedMaterial({
         map: enemiesDiffuseArray,

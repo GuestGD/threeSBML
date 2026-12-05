@@ -46,38 +46,39 @@ export class DemoUi {
       this.enemiesPerType = ENEMIES_PER_TYPE_CONFIG.mobileDefault;
     }
     // --- Startup Overlay ---
+    const classes = UI_CONFIG.classes;
+
     this.startupOverlay = document.createElement("div");
-    this.startupOverlay.className = "startup-overlay";
+    this.startupOverlay.className = classes.startupOverlay;
 
     const card = document.createElement("div");
-    card.className = "startup-card";
-
+    card.className = classes.startupCard;
     const strings = UI_CONFIG.strings;
 
     const title = document.createElement("div");
-    title.className = "startup-title";
+    title.className = classes.startupTitle;
     title.textContent = strings.title;
 
     const subtitle = document.createElement("div");
-    subtitle.className = "startup-subtitle";
+    subtitle.className = classes.startupSubtitle;
     subtitle.textContent = strings.subtitle;
 
     const sliderBlock = document.createElement("div");
-    sliderBlock.className = "slider-block";
+    sliderBlock.className = classes.sliderBlock;
 
     const sliderHeader = document.createElement("div");
-    sliderHeader.className = "slider-header";
+    sliderHeader.className = classes.sliderHeader;
 
     const sliderLabel = document.createElement("span");
     sliderLabel.textContent = strings.enemiesPerTypeLabel;
 
     this.sliderValueEl = document.createElement("span");
-    this.sliderValueEl.className = "slider-value";
+    this.sliderValueEl.className = classes.sliderValue;
 
     sliderHeader.append(sliderLabel, this.sliderValueEl);
 
     this.sliderInput = document.createElement("input");
-    this.sliderInput.className = "slider-input";
+    this.sliderInput.className = classes.sliderInput;
     this.sliderInput.type = "range";
     this.sliderInput.min = String(ENEMIES_PER_TYPE_CONFIG.min);
     this.sliderInput.max = String(
@@ -89,17 +90,17 @@ export class DemoUi {
     this.sliderInput.value = String(this.enemiesPerType);
 
     this.gridPreviewEl = document.createElement("div");
-    this.gridPreviewEl.className = "startup-subtitle";
+    this.gridPreviewEl.className = classes.startupSubtitle;
 
     sliderBlock.append(sliderHeader, this.sliderInput, this.gridPreviewEl);
 
     this.startBtn = document.createElement("button");
-    this.startBtn.className = "start-btn";
+    this.startBtn.className = classes.startBtn;
     this.startBtn.type = "button";
     this.startBtn.textContent = strings.startButton;
 
     this.statusEl = document.createElement("div");
-    this.statusEl.className = "startup-status";
+    this.statusEl.className = classes.startupStatus;
 
     card.append(
       title,
@@ -112,7 +113,7 @@ export class DemoUi {
 
     // --- Runtime HUD ---
     this.hudOverlay = document.createElement("div");
-    this.hudOverlay.className = "hud-overlay hidden";
+    this.hudOverlay.className = `${classes.hudOverlay} ${classes.hidden}`;
 
     this.hudFpsEl = document.createElement("span");
     this.hudCallsEl = document.createElement("span");
@@ -139,16 +140,16 @@ export class DemoUi {
     this.hudOverlay.appendChild(this.lodRowsEl);
 
     this.hudActions = document.createElement("div");
-    this.hudActions.className = "hud-actions hidden";
+    this.hudActions.className = `${classes.hudActions} ${classes.hidden}`;
 
     this.restartBtn = document.createElement("button");
-    this.restartBtn.className = "hud-btn";
+    this.restartBtn.className = classes.hudBtn;
     this.restartBtn.type = "button";
     this.restartBtn.textContent = strings.menuButton;
     this.hudActions.appendChild(this.restartBtn);
 
     this.hudHint = document.createElement("div");
-    this.hudHint.className = "hud-hint hidden";
+    this.hudHint.className = `${classes.hudHint} ${classes.hidden}`;
     this.hudHint.textContent = this.isTouch
       ? strings.touchHint
       : strings.desktopHint;
@@ -202,18 +203,20 @@ export class DemoUi {
   }
 
   public showStartup(): void {
-    this.startupOverlay.classList.remove("hidden");
-    this.hudOverlay.classList.add("hidden");
-    this.hudActions.classList.add("hidden");
-    this.hudHint.classList.add("hidden");
+    const hidden = UI_CONFIG.classes.hidden;
+    this.startupOverlay.classList.remove(hidden);
+    this.hudOverlay.classList.add(hidden);
+    this.hudActions.classList.add(hidden);
+    this.hudHint.classList.add(hidden);
     this.setLoading(false, "");
   }
 
   public showHud(): void {
-    this.startupOverlay.classList.add("hidden");
-    this.hudOverlay.classList.remove("hidden");
-    this.hudActions.classList.remove("hidden");
-    this.hudHint.classList.remove("hidden");
+    const hidden = UI_CONFIG.classes.hidden;
+    this.startupOverlay.classList.add(hidden);
+    this.hudOverlay.classList.remove(hidden);
+    this.hudActions.classList.remove(hidden);
+    this.hudHint.classList.remove(hidden);
   }
 
   public updateHud(stats: HudStats): void {
@@ -229,7 +232,7 @@ export class DemoUi {
     this.hudEnemiesEl.textContent =
       `${s.hudEnemiesLabel}${kv}${stats.totalEnemies} (${stats.cols}${gridSep}${stats.rows})`;
     this.hudGroundEl.textContent =
-      `${s.hudGroundLabel}${kv}${groundDim}${gridSep}${groundDim}m`;
+      `${s.hudGroundLabel}${kv}${groundDim}${gridSep}${groundDim}${s.hudGroundUnit}`;
 
     const lodBreakdown = stats.lodCounts
       .map((count, level) => `${s.hudLodPrefix}${level}${kv}${count}`)

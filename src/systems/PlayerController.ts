@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { MOBILE_CONFIG, PLAYER_CONFIG } from "../config/controlsConfig";
+import { RENDERER_CONFIG } from "../config/rendererConfig";
 
 const MAX_PITCH = Math.PI * 0.5 - PLAYER_CONFIG.pitchClampMargin;
 
@@ -45,7 +46,7 @@ export class PlayerController {
       groundSize * 0.5 - PLAYER_CONFIG.boundaryPadding,
     );
 
-    this.camera.rotation.order = "YXZ";
+    this.camera.rotation.order = RENDERER_CONFIG.cameraRotationOrder;
     this.camera.position.set(
       0,
       terrainHeight(0, spawnZ) + PLAYER_CONFIG.eyeHeight,

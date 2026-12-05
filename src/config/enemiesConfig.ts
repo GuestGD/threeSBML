@@ -111,5 +111,5 @@ export const ENEMIES_PER_TYPE_CONFIG = {
   /** Preset used on touch devices: phones cannot carry the desktop crowd. */
   mobileDefault: 50,
   /** Upper bound offered by the slider on touch devices. */
-  mobileMax: 10000,
+  mobileMax: 2000,
 } as const;

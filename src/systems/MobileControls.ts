@@ -107,7 +107,9 @@ export class MobileControls {
     const target = document.documentElement;
     let request: Promise<void> | undefined;
     try {
-      request = target.requestFullscreen?.({ navigationUI: "hide" });
+      request = target.requestFullscreen?.({
+        navigationUI: MOBILE_CONFIG.fullscreenNavigationUI,
+      });
     } catch {
       disableFullscreenRequirement();
       return;

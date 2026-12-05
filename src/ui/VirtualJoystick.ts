@@ -1,4 +1,5 @@
 import { MOBILE_CONFIG } from "../config/controlsConfig";
+import { UI_CONFIG } from "../config/uiConfig";
 
 interface JoystickPointerState {
   pointerId: number;
@@ -35,18 +36,19 @@ export class VirtualJoystick {
       this.radius * MOBILE_CONFIG.joystickKnobRatio,
     );
 
+    const classes = UI_CONFIG.classes;
     this.zone = document.createElement("div");
-    this.zone.className = "joystick-zone hidden";
+    this.zone.className = `${classes.joystickZone} ${classes.hidden}`;
 
     this.base = document.createElement("div");
-    this.base.className = "joystick-base";
+    this.base.className = classes.joystickBase;
     this.base.style.width = `${this.radius * 2}px`;
     this.base.style.height = `${this.radius * 2}px`;
     this.base.style.marginLeft = `${-this.radius}px`;
     this.base.style.marginTop = `${-this.radius}px`;
 
     this.knob = document.createElement("div");
-    this.knob.className = "joystick-knob";
+    this.knob.className = classes.joystickKnob;
     this.knob.style.width = `${this.knobRadius * 2}px`;
     this.knob.style.height = `${this.knobRadius * 2}px`;
     this.knob.style.marginLeft = `${-this.knobRadius}px`;
@@ -81,7 +83,7 @@ export class VirtualJoystick {
     } catch {
       // Pointer already gone (synthetic or cancelled touch); drag still works.
     }
-    this.zone.classList.add("is-active");
+    this.zone.classList.add(UI_CONFIG.classes.joystickActive);
     this.base.style.transform = `translate3d(${x}px, ${y}px, 0)`;
     this.knob.style.transform = "translate3d(0, 0, 0)";
     e.preventDefault();
@@ -127,7 +129,7 @@ export class VirtualJoystick {
 
   private releasePointer(): void {
     this.pointer = null;
-    this.zone.classList.remove("is-active");
+    this.zone.classList.remove(UI_CONFIG.classes.joystickActive);
     this.knob.style.transform = "translate3d(0, 0, 0)";
     if (this.strafe !== 0 || this.forward !== 0) {
       this.strafe = 0;
@@ -142,7 +144,7 @@ export class VirtualJoystick {
   }
 
   public setVisible(visible: boolean): void {
-    this.zone.classList.toggle("hidden", !visible);
+    this.zone.classList.toggle(UI_CONFIG.classes.hidden, !visible);
     if (!visible) this.reset();
   }
 

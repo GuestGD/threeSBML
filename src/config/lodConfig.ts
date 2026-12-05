@@ -14,6 +14,12 @@ export interface LodTierConfig {
   readonly envMapIntensity?: number;
 }
 
+const STANDARD_PBR_DEFAULTS = {
+  roughness: 0.78,
+  metalness: 0.08,
+  envMapIntensity: 0.9,
+} as const;
+
 export const LOD_CONFIG = {
   /** Size of spatial chunk in meters (culling + AI broadphase) */
   chunkSize: 20,
@@ -25,6 +31,8 @@ export const LOD_CONFIG = {
   hysteresisFactor: 0.82,
   /** Safety lower bound for hysteresisFactor */
   minHysteresisFactor: 0.05,
+  /** Extra squared-distance margin beyond the furthest compact LOD threshold */
+  compactDistMarginSq: 1,
   /** Resource name prefixes used by SkinnedBatchedMeshLod */
   names: {
     compactInstanceTexPrefix: "compactInstanceDataLod",
@@ -39,9 +47,7 @@ export const LOD_CONFIG = {
       material: "standard",
       influences: 4,
       crossfade: true,
-      roughness: 0.78,
-      metalness: 0.08,
-      envMapIntensity: 0.9,
+      ...STANDARD_PBR_DEFAULTS,
     },
     {
       desktopBudget: 180,
@@ -49,9 +55,7 @@ export const LOD_CONFIG = {
       material: "standard",
       influences: 2,
       crossfade: false,
-      roughness: 0.78,
-      metalness: 0.08,
-      envMapIntensity: 0.9,
+      ...STANDARD_PBR_DEFAULTS,
     },
     {
       desktopBudget: 900,

@@ -37,7 +37,7 @@ export function createDemoScene(
     RENDERER_CONFIG.near,
     RENDERER_CONFIG.far,
   );
-  camera.rotation.order = "YXZ";
+  camera.rotation.order = RENDERER_CONFIG.cameraRotationOrder;
 
   // Lighting: sky/ground ambient + directional sun light
   const hemiCfg = SCENE_CONFIG.hemiLight;
@@ -58,7 +58,7 @@ export function createDemoScene(
   scene.add(dirLight);
 
   const repeatCount = Math.max(
-    1,
+    GRID_CONFIG.minGroundTextureRepeat,
     groundSize * GRID_CONFIG.groundTextureRepeatPerMeter,
   );
 
@@ -88,7 +88,11 @@ export function createDemoScene(
 
   const groundMesh = new THREE.Mesh(groundGeo, groundMat);
   groundMesh.name = SCENE_CONFIG.names.groundMesh;
-  groundMesh.position.set(0, 0, 0);
+  groundMesh.position.set(
+    SCENE_CONFIG.groundPosition[0],
+    SCENE_CONFIG.groundPosition[1],
+    SCENE_CONFIG.groundPosition[2],
+  );
   scene.add(groundMesh);
 
   // Climbable vantage hill behind the player spawn. It shares the ground

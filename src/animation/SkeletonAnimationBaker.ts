@@ -6,6 +6,8 @@ import {
   BONE_TEX_FLOATS_PER_BONE,
   INVERSE_BIND_MATRIX_STRIDE,
   LOCAL_BONE_STRIDE,
+  DATA_TEXTURE_CONFIG,
+  SKINNING_ATTRS,
 } from "../config/animationConfig";
 import {
   ANIM_STATE_LOOP,
@@ -144,9 +146,9 @@ function measureSkinnedRestVerticalBounds(
   skinnedMesh: THREE.SkinnedMesh,
   geometry: THREE.BufferGeometry,
 ): { minY: number; maxY: number } {
-  const posAttr = geometry.getAttribute("position") as THREE.BufferAttribute;
-  const skinIdxAttr = geometry.getAttribute("skinIndex") as THREE.BufferAttribute;
-  const skinWeightAttr = geometry.getAttribute("skinWeight") as THREE.BufferAttribute;
+  const posAttr = geometry.getAttribute(SKINNING_ATTRS.position) as THREE.BufferAttribute;
+  const skinIdxAttr = geometry.getAttribute(SKINNING_ATTRS.skinIndex) as THREE.BufferAttribute;
+  const skinWeightAttr = geometry.getAttribute(SKINNING_ATTRS.skinWeight) as THREE.BufferAttribute;
   const skeleton = skinnedMesh.skeleton;
   const boneMatrices = skeleton.boneMatrices;
 
@@ -509,7 +511,7 @@ function bakeSingleClipData(
       data[base + 4] = _tempPos.x;
       data[base + 5] = _tempPos.y;
       data[base + 6] = _tempPos.z;
-      data[base + 7] = 1.0;
+      data[base + 7] = ANIMATION_CONFIG.translationTexelW;
 
       // Parent-relative local transform for hierarchy-correct crossfades.
       const parent = parentBoneIndices[b];
@@ -567,7 +569,7 @@ function prepareLodGeometry(
 
   // Copy original position and normal directly — the shader applies LBS
   // using bone.matrixWorld * boneInverse (baked as quat + translation).
-  const posAttr = srcGeo.getAttribute("position") as THREE.BufferAttribute;
+  const posAttr = srcGeo.getAttribute(SKINNING_ATTRS.position) as THREE.BufferAttribute;
   const vertCount = posAttr.count;
 
   const posArr = new Float32Array(vertCount * 3);
@@ -577,7 +579,7 @@ function prepareLodGeometry(
     posArr[i * 3 + 2] = posAttr.getZ(i);
   }
 
-  const srcNormAttr = srcGeo.getAttribute("normal") as THREE.BufferAttribute | undefined;
+  const srcNormAttr = srcGeo.getAttribute(SKINNING_ATTRS.normal) as THREE.BufferAttribute | undefined;
   let normArr: Float32Array | null = null;
   if (srcNormAttr) {
     normArr = new Float32Array(vertCount * 3);
@@ -588,7 +590,7 @@ function prepareLodGeometry(
     }
   }
 
-  const uvAttr = srcGeo.getAttribute("uv") as THREE.BufferAttribute | undefined;
+  const uvAttr = srcGeo.getAttribute(SKINNING_ATTRS.uv) as THREE.BufferAttribute | undefined;
   const uvArr = new Float32Array(vertCount * 2);
   if (uvAttr) {
     for (let i = 0; i < vertCount; i++) {
@@ -596,10 +598,10 @@ function prepareLodGeometry(
       uvArr[i * 2 + 1] = uvAttr.getY(i);
     }
   }
-  const srcIndex = srcGeo.getAttribute("skinIndex") as
+  const srcIndex = srcGeo.getAttribute(SKINNING_ATTRS.skinIndex) as
     | THREE.BufferAttribute
     | undefined;
-  const srcWeight = srcGeo.getAttribute("skinWeight") as
+  const srcWeight = srcGeo.getAttribute(SKINNING_ATTRS.skinWeight) as
     | THREE.BufferAttribute
     | undefined;
   if (!srcIndex || !srcWeight) {
@@ -760,8 +762,8 @@ export function bakeCombinedEnemyAnimations(
     // Sort descending by vertex count: LOD0 = highest detail.
     skinnedMeshes.sort(
       (a, b) =>
-        (b.geometry.getAttribute("position")?.count ?? 0) -
-        (a.geometry.getAttribute("position")?.count ?? 0),
+        (b.geometry.getAttribute(SKINNING_ATTRS.position)?.count ?? 0) -
+        (a.geometry.getAttribute(SKINNING_ATTRS.position)?.count ?? 0),
     );
 
     // Each skinned mesh in the GLB is a separate LOD. Drop empty meshes and
@@ -771,7 +773,7 @@ export function bakeCombinedEnemyAnimations(
     const usedVertexCounts = new Set<number>();
     for (let m = 0; m < skinnedMeshes.length; m++) {
       const vertexCount =
-        skinnedMeshes[m].geometry.getAttribute("position")?.count ?? 0;
+        skinnedMeshes[m].geometry.getAttribute(SKINNING_ATTRS.position)?.count ?? 0;
       if (vertexCount <= 0 || usedVertexCounts.has(vertexCount)) continue;
       usedVertexCounts.add(vertexCount);
       lodSources.push(skinnedMeshes[m]);
@@ -967,14 +969,14 @@ export function bakeCombinedEnemyAnimations(
     combinedBoneData,
     boneTexWidth,
     Math.max(1, boneTexRows),
-    THREE.RGBAFormat,
-    THREE.FloatType,
+    DATA_TEXTURE_CONFIG.format,
+    DATA_TEXTURE_CONFIG.type,
   );
   boneTexture.name = ANIMATION_CONFIG.boneTextureName;
-  boneTexture.minFilter = THREE.NearestFilter;
-  boneTexture.magFilter = THREE.NearestFilter;
-  boneTexture.generateMipmaps = false;
-  boneTexture.flipY = false;
+  boneTexture.minFilter = DATA_TEXTURE_CONFIG.minFilter;
+  boneTexture.magFilter = DATA_TEXTURE_CONFIG.magFilter;
+  boneTexture.generateMipmaps = DATA_TEXTURE_CONFIG.generateMipmaps;
+  boneTexture.flipY = DATA_TEXTURE_CONFIG.flipY;
   boneTexture.needsUpdate = true;
 
   let disposed = false;

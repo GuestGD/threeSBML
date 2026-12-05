@@ -6,7 +6,11 @@ import {
 import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
 import { KTX2Loader } from "three/examples/jsm/loaders/KTX2Loader.js";
 import { HDRLoader } from "three/examples/jsm/loaders/HDRLoader.js";
-import { DECODER_PATHS, SHARED_ASSETS } from "../config/assetsConfig";
+import {
+  ASSET_LOADER_CONFIG,
+  DECODER_PATHS,
+  SHARED_ASSETS,
+} from "../config/assetsConfig";
 import { ENEMY_DEFS, type EnemyId } from "../config/enemiesConfig";
 import { RENDERER_CONFIG } from "../config/rendererConfig";
 
@@ -36,9 +40,9 @@ function configureKtx2Texture(
   },
 ): THREE.CompressedTexture {
   texture.colorSpace = options.colorSpace;
-  texture.minFilter = THREE.LinearMipmapLinearFilter;
-  texture.magFilter = THREE.LinearFilter;
-  texture.generateMipmaps = false;
+  texture.minFilter = ASSET_LOADER_CONFIG.ktx2MinFilter;
+  texture.magFilter = ASSET_LOADER_CONFIG.ktx2MagFilter;
+  texture.generateMipmaps = ASSET_LOADER_CONFIG.ktx2GenerateMipmaps;
   texture.anisotropy = options.anisotropy;
   if (options.repeat) {
     texture.wrapS = THREE.RepeatWrapping;
@@ -100,7 +104,7 @@ export async function loadAllDemoAssets(
   gltfLoader.setDRACOLoader(dracoLoader);
 
   const hdrLoader = new HDRLoader();
-  hdrLoader.setDataType(THREE.HalfFloatType);
+  hdrLoader.setDataType(ASSET_LOADER_CONFIG.hdrDataType);
 
   const audioLoader = new THREE.AudioLoader();
 

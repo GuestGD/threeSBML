@@ -31,9 +31,12 @@ export const GRID_CONFIG = {
   chunkBoundsPadding: 128,
   /** UV repeat per meter for groundDiff / groundNorm */
   groundTextureRepeatPerMeter: 0.25,
+  /** Minimum UV repeat count along each axis */
+  minGroundTextureRepeat: 1,
   /** Normal map scale for ground material */
   groundNormalScale: 1.2,
 } as const;
+
 
 export const HILL_CONFIG = {
   /** X offset of the hill center, in meters */
@@ -68,6 +71,7 @@ export const SCENE_CONFIG = {
     hillPolygonOffsetFactor: -2,
     hillPolygonOffsetUnits: -2,
   },
+  groundPosition: [0, 0, 0] as readonly [number, number, number],
   names: {
     groundMesh: "demoGround",
     hillMesh: "demoHill",

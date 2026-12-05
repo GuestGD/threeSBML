@@ -1,12 +1,19 @@
 import * as THREE from "three";
 import {
+  ANIMATION_CONFIG,
   INSTANCE_DATA_TEX_MASK,
   INSTANCE_DATA_TEX_SHIFT,
   INSTANCE_DATA_TEX_WIDTH,
+  SKINNING_ATTRS,
+  SKINNING_SHADER_CONFIG,
 } from "../config/animationConfig";
 import type { LodMaterialTier } from "../config/lodConfig";
 
 export { INSTANCE_DATA_TEX_WIDTH };
+
+function toGlslFloat(value: number): string {
+  return Number.isInteger(value) ? `${value}.0` : String(value);
+}
 
 export interface BatchedSkinnedMaterialOptions {
   boneTexture: THREE.DataTexture;
@@ -80,16 +87,25 @@ export function createBatchedSkinnedMaterial(
     material = new THREE.MeshBasicMaterial(params);
   }
 
+  const sh = SKINNING_SHADER_CONFIG;
+  const u = sh.uniforms;
+  const d = sh.defines;
+  const v = sh.varyings;
+  const attrs = SKINNING_ATTRS;
+  const minPlayDurGlsl = toGlslFloat(ANIMATION_CONFIG.minPlaybackDurationSec);
+  const minNormLenSqGlsl = toGlslFloat(sh.minNormalLenSq);
+  const dynThresholdGlsl = toGlslFloat(sh.dynamicPoseSentinelThreshold);
+
   material.defines = material.defines ?? {};
-  material.defines.USE_MAP_ARRAY = 1;
-  material.defines.SKIN_INFLUENCES = influenceCount;
+  material.defines[d.useMapArray] = 1;
+  material.defines[d.skinInfluences] = influenceCount;
   const clipDescCount = Math.max(1, typeCount * stateCount);
-  material.defines.CLIP_DESC_COUNT = clipDescCount;
-  if (useDynamicPose) material.defines.USE_DYNAMIC_POSE = 1;
-  if (skinNormals) material.defines.SKIN_NORMALS = 1;
+  material.defines[d.clipDescCount] = clipDescCount;
+  if (useDynamicPose) material.defines[d.useDynamicPose] = 1;
+  if (skinNormals) material.defines[d.skinNormals] = 1;
 
   material.customProgramCacheKey = () =>
-    `batched_skinned_${tier}_${useDynamicPose ? "dyn" : "static"}_${influenceCount}_${clipDescCount}`;
+    `${sh.cacheKeyPrefix}_${tier}_${useDynamicPose ? "dyn" : "static"}_${influenceCount}_${clipDescCount}`;
 
   const _boneUniform = { value: boneTexture };
   const _instanceUniform = { value: instanceDataTexture };
@@ -97,26 +113,26 @@ export function createBatchedSkinnedMaterial(
   const _clipDescUniform = clipDescUniform;
 
   material.onBeforeCompile = (shader) => {
-    shader.uniforms.boneTexture = _boneUniform;
-    shader.uniforms.instanceDataTexture = _instanceUniform;
-    shader.uniforms.uTime = _timeUniform;
-    shader.uniforms.uClipDesc = _clipDescUniform;
+    shader.uniforms[u.boneTexture] = _boneUniform;
+    shader.uniforms[u.instanceDataTexture] = _instanceUniform;
+    shader.uniforms[u.time] = _timeUniform;
+    shader.uniforms[u.clipDesc] = _clipDescUniform;
 
     shader.vertexShader = shader.vertexShader.replace(
       "#include <batching_pars_vertex>",
       `#include <batching_pars_vertex>
 
-attribute vec4 skinIndex;
-attribute vec4 skinWeight;
+attribute vec4 ${attrs.skinIndex};
+attribute vec4 ${attrs.skinWeight};
 
-uniform highp sampler2D boneTexture;
-uniform highp sampler2D instanceDataTexture;
-uniform float uTime;
-uniform vec4 uClipDesc[CLIP_DESC_COUNT];
+uniform highp sampler2D ${u.boneTexture};
+uniform highp sampler2D ${u.instanceDataTexture};
+uniform float ${u.time};
+uniform vec4 ${u.clipDesc}[${d.clipDescCount}];
 
-flat varying int vMapLayer;
+flat varying int ${v.mapLayer};
 
-#ifdef SKIN_NORMALS
+#ifdef ${d.skinNormals}
 mat3 quatToMat3(vec4 q) {
   float x2 = q.x + q.x;
   float y2 = q.y + q.y;
@@ -144,8 +160,8 @@ vec3 rotateByQuat(vec4 q, vec3 v) {
 
 void fetchBone(int boneIndex, int row, out vec4 q, out vec3 t) {
   int xq = boneIndex * 2;
-  q = texelFetch(boneTexture, ivec2(xq, row), 0);
-  t = texelFetch(boneTexture, ivec2(xq + 1, row), 0).xyz;
+  q = texelFetch(${u.boneTexture}, ivec2(xq, row), 0);
+  t = texelFetch(${u.boneTexture}, ivec2(xq + 1, row), 0).xyz;
 }
 `,
     );
@@ -170,18 +186,18 @@ void fetchBone(int boneIndex, int row, out vec4 q, out vec3 t) {
     0
   );
 
-  vec4 g_desc = uClipDesc[int(g_inst.z + 0.5)];
-  float g_prog = max(0.0, uTime - g_inst.y) / max(g_desc.z, 1e-5);
+  vec4 g_desc = ${u.clipDesc}[int(g_inst.z + 0.5)];
+  float g_prog = max(0.0, ${u.time} - g_inst.y) / max(g_desc.z, ${minPlayDurGlsl});
   g_prog = mix(clamp(g_prog, 0.0, 1.0), fract(g_prog), g_desc.w);
   int g_frame = int(g_desc.x + 0.5) + int(floor(g_prog * g_desc.y));
 
-  #ifdef USE_DYNAMIC_POSE
-    int g_row = g_inst.x >= -0.5 ? int(g_inst.x + 0.5) : g_frame;
+  #ifdef ${d.useDynamicPose}
+    int g_row = g_inst.x >= ${dynThresholdGlsl} ? int(g_inst.x + 0.5) : g_frame;
   #else
     int g_row = g_frame;
   #endif
 
-  vMapLayer = int(g_inst.w + 0.5);
+  ${v.mapLayer} = int(g_inst.w + 0.5);
 
   vec4 gq;
   vec3 gt;
@@ -189,37 +205,37 @@ void fetchBone(int boneIndex, int row, out vec4 q, out vec3 t) {
   vec3 skinnedNormal = vec3(0.0);
   vec3 skinnedPos = vec3(0.0);
 
-  fetchBone(int(skinIndex.x + 0.5), g_row, gq, gt);
+  fetchBone(int(${attrs.skinIndex}.x + 0.5), g_row, gq, gt);
   gMat = quatToMat3(gq);
-  skinnedNormal += (gMat * objectNormal) * skinWeight.x;
-  skinnedPos += (gMat * position + gt) * skinWeight.x;
-  #if SKIN_INFLUENCES >= 2
-    if (skinWeight.y > 0.0) {
-      fetchBone(int(skinIndex.y + 0.5), g_row, gq, gt);
+  skinnedNormal += (gMat * objectNormal) * ${attrs.skinWeight}.x;
+  skinnedPos += (gMat * position + gt) * ${attrs.skinWeight}.x;
+  #if ${d.skinInfluences} >= 2
+    if (${attrs.skinWeight}.y > 0.0) {
+      fetchBone(int(${attrs.skinIndex}.y + 0.5), g_row, gq, gt);
       gMat = quatToMat3(gq);
-      skinnedNormal += (gMat * objectNormal) * skinWeight.y;
-      skinnedPos += (gMat * position + gt) * skinWeight.y;
+      skinnedNormal += (gMat * objectNormal) * ${attrs.skinWeight}.y;
+      skinnedPos += (gMat * position + gt) * ${attrs.skinWeight}.y;
     }
   #endif
-  #if SKIN_INFLUENCES >= 4
-    if (skinWeight.z > 0.0) {
-      fetchBone(int(skinIndex.z + 0.5), g_row, gq, gt);
+  #if ${d.skinInfluences} >= 4
+    if (${attrs.skinWeight}.z > 0.0) {
+      fetchBone(int(${attrs.skinIndex}.z + 0.5), g_row, gq, gt);
       gMat = quatToMat3(gq);
-      skinnedNormal += (gMat * objectNormal) * skinWeight.z;
-      skinnedPos += (gMat * position + gt) * skinWeight.z;
+      skinnedNormal += (gMat * objectNormal) * ${attrs.skinWeight}.z;
+      skinnedPos += (gMat * position + gt) * ${attrs.skinWeight}.z;
     }
-    if (skinWeight.w > 0.0) {
-      fetchBone(int(skinIndex.w + 0.5), g_row, gq, gt);
+    if (${attrs.skinWeight}.w > 0.0) {
+      fetchBone(int(${attrs.skinIndex}.w + 0.5), g_row, gq, gt);
       gMat = quatToMat3(gq);
-      skinnedNormal += (gMat * objectNormal) * skinWeight.w;
-      skinnedPos += (gMat * position + gt) * skinWeight.w;
+      skinnedNormal += (gMat * objectNormal) * ${attrs.skinWeight}.w;
+      skinnedPos += (gMat * position + gt) * ${attrs.skinWeight}.w;
     }
   #endif
 
   float normLenSq = dot(skinnedNormal, skinnedNormal);
-  objectNormal = normLenSq > 1e-12 ? skinnedNormal * inversesqrt(normLenSq) : objectNormal;
+  objectNormal = normLenSq > ${minNormLenSqGlsl} ? skinnedNormal * inversesqrt(normLenSq) : objectNormal;
 #else
-  vMapLayer = 0;
+  ${v.mapLayer} = 0;
 #endif
 `,
       );
@@ -236,45 +252,45 @@ void fetchBone(int boneIndex, int row, out vec4 q, out vec3 t) {
     0
   );
 
-  vec4 g_desc = uClipDesc[int(g_inst.z + 0.5)];
-  float g_prog = max(0.0, uTime - g_inst.y) / max(g_desc.z, 1e-5);
+  vec4 g_desc = ${u.clipDesc}[int(g_inst.z + 0.5)];
+  float g_prog = max(0.0, ${u.time} - g_inst.y) / max(g_desc.z, ${minPlayDurGlsl});
   g_prog = mix(clamp(g_prog, 0.0, 1.0), fract(g_prog), g_desc.w);
   int g_frame = int(g_desc.x + 0.5) + int(floor(g_prog * g_desc.y));
 
-  #ifdef USE_DYNAMIC_POSE
-    int g_row = g_inst.x >= -0.5 ? int(g_inst.x + 0.5) : g_frame;
+  #ifdef ${d.useDynamicPose}
+    int g_row = g_inst.x >= ${dynThresholdGlsl} ? int(g_inst.x + 0.5) : g_frame;
   #else
     int g_row = g_frame;
   #endif
 
-  vMapLayer = int(g_inst.w + 0.5);
+  ${v.mapLayer} = int(g_inst.w + 0.5);
 
   vec4 gq;
   vec3 gt;
   vec3 skinnedPos = vec3(0.0);
 
-  fetchBone(int(skinIndex.x + 0.5), g_row, gq, gt);
-  skinnedPos += (rotateByQuat(gq, position) + gt) * skinWeight.x;
-  #if SKIN_INFLUENCES >= 2
-    if (skinWeight.y > 0.0) {
-      fetchBone(int(skinIndex.y + 0.5), g_row, gq, gt);
-      skinnedPos += (rotateByQuat(gq, position) + gt) * skinWeight.y;
+  fetchBone(int(${attrs.skinIndex}.x + 0.5), g_row, gq, gt);
+  skinnedPos += (rotateByQuat(gq, position) + gt) * ${attrs.skinWeight}.x;
+  #if ${d.skinInfluences} >= 2
+    if (${attrs.skinWeight}.y > 0.0) {
+      fetchBone(int(${attrs.skinIndex}.y + 0.5), g_row, gq, gt);
+      skinnedPos += (rotateByQuat(gq, position) + gt) * ${attrs.skinWeight}.y;
     }
   #endif
-  #if SKIN_INFLUENCES >= 4
-    if (skinWeight.z > 0.0) {
-      fetchBone(int(skinIndex.z + 0.5), g_row, gq, gt);
-      skinnedPos += (rotateByQuat(gq, position) + gt) * skinWeight.z;
+  #if ${d.skinInfluences} >= 4
+    if (${attrs.skinWeight}.z > 0.0) {
+      fetchBone(int(${attrs.skinIndex}.z + 0.5), g_row, gq, gt);
+      skinnedPos += (rotateByQuat(gq, position) + gt) * ${attrs.skinWeight}.z;
     }
-    if (skinWeight.w > 0.0) {
-      fetchBone(int(skinIndex.w + 0.5), g_row, gq, gt);
-      skinnedPos += (rotateByQuat(gq, position) + gt) * skinWeight.w;
+    if (${attrs.skinWeight}.w > 0.0) {
+      fetchBone(int(${attrs.skinIndex}.w + 0.5), g_row, gq, gt);
+      skinnedPos += (rotateByQuat(gq, position) + gt) * ${attrs.skinWeight}.w;
     }
   #endif
 
   transformed = skinnedPos;
 #else
-  vMapLayer = 0;
+  ${v.mapLayer} = 0;
 #endif
 `,
       );
@@ -290,10 +306,10 @@ void fetchBone(int boneIndex, int row, out vec4 q, out vec3 t) {
 
     shader.fragmentShader = shader.fragmentShader.replace(
       "#include <map_pars_fragment>",
-      `flat varying int vMapLayer;
+      `flat varying int ${v.mapLayer};
 
 #ifdef USE_MAP
-  #ifdef USE_MAP_ARRAY
+  #ifdef ${d.useMapArray}
     uniform sampler2DArray map;
   #else
     uniform sampler2D map;
@@ -305,8 +321,8 @@ void fetchBone(int boneIndex, int row, out vec4 q, out vec3 t) {
     shader.fragmentShader = shader.fragmentShader.replace(
       "#include <map_fragment>",
       `#ifdef USE_MAP
-  #ifdef USE_MAP_ARRAY
-    vec4 sampledDiffuseColor = texture(map, vec3(vMapUv, float(vMapLayer)));
+  #ifdef ${d.useMapArray}
+    vec4 sampledDiffuseColor = texture(map, vec3(vMapUv, float(${v.mapLayer})));
   #else
     vec4 sampledDiffuseColor = texture2D(map, vMapUv);
   #endif

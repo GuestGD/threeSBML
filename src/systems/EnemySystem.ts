@@ -422,13 +422,13 @@ export class EnemySystem {
                   const sdz = ez - posZ[peer];
                   const sdSq = sdx * sdx + sdz * sdz;
                   if (sdSq < sepRadiusSq) {
-                    if (sdSq > 1e-6) {
+                    if (sdSq > aiCfg.minSeparationDistSq) {
                       const sd = Math.sqrt(sdSq);
                       const push = (sepRadius - sd) / sepRadius;
                       repX += (sdx / sd) * push;
                       repZ += (sdz / sd) * push;
                     } else {
-                      const angle = i * 2.39996323;
+                      const angle = i * aiCfg.separationFallbackGoldenAngle;
                       repX += Math.cos(angle);
                       repZ += Math.sin(angle);
                     }

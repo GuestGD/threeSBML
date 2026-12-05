@@ -17,4 +17,18 @@ export const AI_CONFIG = {
   separationSpeed: 2.6,
   /** Max peer checks per enemy across surrounding spatial hash cells (O(N)) */
   maxSeparationChecks: 12,
+  /** Spatial hash table size for O(N) separation (must be power of 2) */
+  separationHashSize: 2048,
+  /** Minimum squared distance before falling back to golden-angle separation */
+  minSeparationDistSq: 1e-6,
+  /** Golden-angle fallback step (radians) when two enemies share exact coordinates */
+  separationFallbackGoldenAngle: Math.PI * (3 - Math.sqrt(5)),
 } as const;
+
+if (
+  (AI_CONFIG.separationHashSize & (AI_CONFIG.separationHashSize - 1)) !== 0
+) {
+  throw new Error(
+    `AI_CONFIG.separationHashSize must be a power of 2, got ${AI_CONFIG.separationHashSize}`,
+  );
+}
