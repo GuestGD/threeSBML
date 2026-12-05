@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import {
   ANIMATION_CONFIG,
+  BONE_TEXELS_PER_BONE,
   INSTANCE_DATA_TEX_MASK,
   INSTANCE_DATA_TEX_SHIFT,
   INSTANCE_DATA_TEX_WIDTH,
@@ -159,7 +160,7 @@ vec3 rotateByQuat(vec4 q, vec3 v) {
 #endif
 
 void fetchBone(int boneIndex, int row, out vec4 q, out vec3 t) {
-  int xq = boneIndex * 2;
+  int xq = boneIndex * ${BONE_TEXELS_PER_BONE};
   q = texelFetch(${u.boneTexture}, ivec2(xq, row), 0);
   t = texelFetch(${u.boneTexture}, ivec2(xq + 1, row), 0).xyz;
 }

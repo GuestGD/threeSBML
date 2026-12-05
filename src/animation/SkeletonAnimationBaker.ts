@@ -6,6 +6,7 @@ import {
   BONE_TEX_FLOATS_PER_BONE,
   INVERSE_BIND_MATRIX_STRIDE,
   LOCAL_BONE_STRIDE,
+  MATRIX4_STRIDE,
   DATA_TEXTURE_CONFIG,
   SKINNING_ATTRS,
 } from "../config/animationConfig";
@@ -171,7 +172,7 @@ function measureSkinnedRestVerticalBounds(
   const restSkinMats: THREE.Matrix4[] = new Array(bonesAmount);
 
   for (let b = 0; b < bonesAmount; b++) {
-    _tempMat.fromArray(boneMatrices, b * 16);
+    _tempMat.fromArray(boneMatrices, b * MATRIX4_STRIDE);
     const mat = new THREE.Matrix4();
     if (useBindInverse) {
       mat.multiplyMatrices(skinnedMesh.bindMatrixInverse, _tempMat);
@@ -493,7 +494,7 @@ function bakeSingleClipData(
       const localBase = localRowBase + b * LOCAL_BONE_STRIDE;
 
       // World-space skinning matrix: bindMatrixInverse * boneMatrix * bindMatrix
-      _tempMat.fromArray(boneMatrices, b * 16);
+      _tempMat.fromArray(boneMatrices, b * MATRIX4_STRIDE);
       if (useBindInverse) {
         _skinMat.multiplyMatrices(skinnedMesh.bindMatrixInverse, _tempMat);
         _skinMat.multiply(skinnedMesh.bindMatrix);
@@ -673,13 +674,13 @@ function prepareLodGeometry(
   }
 
   const geo = new THREE.BufferGeometry();
-  geo.setAttribute("position", new THREE.BufferAttribute(posArr, 3, false));
+  geo.setAttribute(SKINNING_ATTRS.position, new THREE.BufferAttribute(posArr, 3, false));
   if (normArr) {
-    geo.setAttribute("normal", new THREE.BufferAttribute(normArr, 3, false));
+    geo.setAttribute(SKINNING_ATTRS.normal, new THREE.BufferAttribute(normArr, 3, false));
   }
-  geo.setAttribute("uv", new THREE.BufferAttribute(uvArr, 2, false));
-  geo.setAttribute("skinIndex", new THREE.BufferAttribute(outIndex, 4, false));
-  geo.setAttribute("skinWeight", new THREE.BufferAttribute(outWeight, 4, false));
+  geo.setAttribute(SKINNING_ATTRS.uv, new THREE.BufferAttribute(uvArr, 2, false));
+  geo.setAttribute(SKINNING_ATTRS.skinIndex, new THREE.BufferAttribute(outIndex, 4, false));
+  geo.setAttribute(SKINNING_ATTRS.skinWeight, new THREE.BufferAttribute(outWeight, 4, false));
   geo.setIndex(indexAttr);
   if (!normArr) {
     geo.computeVertexNormals();

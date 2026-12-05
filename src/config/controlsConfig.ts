@@ -3,6 +3,7 @@ export const PLAYER_CONFIG = {
   walkSpeed: 8.0,
   sprintSpeed: 15.0,
   mouseSensitivity: 0.0022,
+  spawnX: 0,
   spawnPaddingFromGrid: 12.0,
   initialPitch: -0.05,
   pitchClampMargin: 0.05,

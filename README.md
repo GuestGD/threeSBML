@@ -126,7 +126,7 @@ A high-performance **Three.js (WebGL2)** crowd rendering demo showcasing **Skinn
     left thumbstick (`VirtualJoystick`), right-half touch drag to look
     (`TouchLookPad`), orchestrated by `MobileControls`. Mobile presets
     (`ENEMIES_PER_TYPE_CONFIG`): 50 enemies per type by default (`mobileDefault`),
-    up to 10000 per type (`mobileMax`).
+    up to 2000 per type (`mobileMax`).
   - HUD: Real-time FPS, draw calls, triangles, enemy grid dimensions (cols ×
     rows), ground size, and per-LOD instance counts (`LOD0` … `LOD3+`).
 

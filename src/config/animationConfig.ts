@@ -10,11 +10,12 @@ if ((INSTANCE_DATA_TEX_WIDTH & (INSTANCE_DATA_TEX_WIDTH - 1)) !== 0) {
 export const INSTANCE_DATA_TEX_SHIFT = Math.log2(INSTANCE_DATA_TEX_WIDTH);
 export const INSTANCE_DATA_TEX_MASK = INSTANCE_DATA_TEX_WIDTH - 1;
 
+export const MATRIX4_STRIDE = 16;
 export const LOCAL_BONE_STRIDE = 10; // quat(4) + pos(3) + scale(3)
 export const BONE_TEXELS_PER_BONE = 2;
 export const BONE_TEX_FLOATS_PER_BONE = BONE_TEXELS_PER_BONE * 4;
 export const WORLD_MATRIX_STRIDE = 12;
-export const INVERSE_BIND_MATRIX_STRIDE = 16;
+export const INVERSE_BIND_MATRIX_STRIDE = MATRIX4_STRIDE;
 
 const CROSSFADE_MAX_BUDGET_SUM = LOD_CONFIG.tiers.reduce(
   (sum, tier) => sum + (tier.crossfade ? (Math.max(tier.desktopBudget ?? 0, tier.mobileBudget ?? 0)) : 0),

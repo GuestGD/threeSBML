@@ -48,8 +48,8 @@ export class PlayerController {
 
     this.camera.rotation.order = RENDERER_CONFIG.cameraRotationOrder;
     this.camera.position.set(
-      0,
-      terrainHeight(0, spawnZ) + PLAYER_CONFIG.eyeHeight,
+      PLAYER_CONFIG.spawnX,
+      terrainHeight(PLAYER_CONFIG.spawnX, spawnZ) + PLAYER_CONFIG.eyeHeight,
       spawnZ,
     );
     this.applyRotation();

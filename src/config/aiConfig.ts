@@ -23,6 +23,9 @@ export const AI_CONFIG = {
   minSeparationDistSq: 1e-6,
   /** Golden-angle fallback step (radians) when two enemies share exact coordinates */
   separationFallbackGoldenAngle: Math.PI * (3 - Math.sqrt(5)),
+  /** Spatial hash prime multipliers for integer cell coordinates (X, Z) */
+  separationHashPrimeX: 73856093,
+  separationHashPrimeZ: 19349663,
 } as const;
 
 if (

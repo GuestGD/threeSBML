@@ -202,7 +202,8 @@ export class EnemySystem {
         const cellX = Math.floor(posX[p] * invSepCell);
         const cellZ = Math.floor(posZ[p] * invSepCell);
         const bucket =
-          (Math.imul(cellX, 73856093) ^ Math.imul(cellZ, 19349663)) &
+          (Math.imul(cellX, AI_CONFIG.separationHashPrimeX) ^
+            Math.imul(cellZ, AI_CONFIG.separationHashPrimeZ)) &
           SEP_HASH_MASK;
         this.sepNext[p] = this.sepHead[bucket];
         this.sepHead[bucket] = p;
@@ -459,8 +460,8 @@ export class EnemySystem {
           for (let ox = -1; ox <= 1 && checks < maxSepChecks; ox++) {
             for (let oz = -1; oz <= 1 && checks < maxSepChecks; oz++) {
               const bucket =
-                (Math.imul(cellX + ox, 73856093) ^
-                  Math.imul(cellZ + oz, 19349663)) &
+                (Math.imul(cellX + ox, aiCfg.separationHashPrimeX) ^
+                  Math.imul(cellZ + oz, aiCfg.separationHashPrimeZ)) &
                 SEP_HASH_MASK;
               let peer = this.sepHead[bucket];
               while (peer >= 0 && checks < maxSepChecks) {

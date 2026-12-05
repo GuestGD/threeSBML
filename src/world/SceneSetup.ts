@@ -33,7 +33,7 @@ export function createDemoScene(
   const height = window.innerHeight;
   const farPlane = Math.max(
     RENDERER_CONFIG.far,
-    Math.ceil(groundSize * Math.SQRT2 + hill.height + 64),
+    Math.ceil(groundSize * Math.SQRT2 + hill.height + RENDERER_CONFIG.farMargin),
   );
   const camera = new THREE.PerspectiveCamera(
     RENDERER_CONFIG.fov,

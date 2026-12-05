@@ -13,6 +13,7 @@ export const RENDERER_CONFIG = {
   fov: 60,
   near: 0.1,
   far: 1000,
+  farMargin: 64,
   cameraRotationOrder: "YXZ" as EulerOrder,
   toneMapping: ACESFilmicToneMapping as ToneMapping,
   toneMappingExposure: 1.0,
