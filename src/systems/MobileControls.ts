@@ -44,8 +44,9 @@ export class MobileControls {
   constructor(
     parent: HTMLElement,
     private readonly callbacks: MobileControlsCallbacks = {},
+    device: DeviceInfo = detectDevice(),
   ) {
-    this.device = detectDevice();
+    this.device = device;
     this.enabled = this.device.isTouch;
     this.needsFullscreen =
       MOBILE_CONFIG.requireFullscreen &&

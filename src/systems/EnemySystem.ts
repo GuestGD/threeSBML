@@ -18,6 +18,8 @@ const STATE_DANCE = ANIM_STATE_INDEX.dance;
 const STATE_CHASE = ANIM_STATE_INDEX.chase;
 const STATE_ATTACK = ANIM_STATE_INDEX.attack;
 const TWO_PI = Math.PI * 2;
+const SEP_HASH_SIZE = 2048;
+const SEP_HASH_MASK = SEP_HASH_SIZE - 1;
 
 function rotateTowards(
   current: number,
@@ -47,10 +49,13 @@ export class EnemySystem {
   private readonly aiActiveFlag: Uint8Array;
   private readonly updatedFrame: Uint32Array;
   private frameCounter = 0;
-  /** Zero-GC preallocated buffers for crossfade candidate sorting. */
+  /** Zero-GC preallocated buffers for crossfade candidate sorting and separation. */
   private readonly blendCandidatesIdx: Int32Array;
   private readonly blendCandidatesDistSq: Float32Array;
   private readonly blendOrder: Int32Array;
+  private readonly activeChunks: Int32Array;
+  private readonly sepHead = new Int32Array(SEP_HASH_SIZE);
+  private readonly sepNext: Int32Array;
 
   constructor(
     private readonly mesh: SkinnedBatchedMeshLod,
@@ -94,6 +99,8 @@ export class EnemySystem {
     this.blendCandidatesIdx = new Int32Array(blendCapacity);
     this.blendCandidatesDistSq = new Float32Array(blendCapacity);
     this.blendOrder = new Int32Array(blendCapacity);
+    this.activeChunks = new Int32Array(mesh.chunks.chunkCount);
+    this.sepNext = new Int32Array(count);
 
     const initialStateKey = AI_CONFIG.initialState;
     const initialStateIdx = ANIM_STATE_INDEX[initialStateKey];
@@ -184,6 +191,7 @@ export class EnemySystem {
     }
     const frameId = this.frameCounter;
 
+    let activeChunkCount = 0;
     for (let c = 0; c < chunks.chunkCount; c++) {
       if (chunks.chunkHead[c] === -1) continue;
       if (
@@ -192,7 +200,37 @@ export class EnemySystem {
       ) {
         continue;
       }
+      this.activeChunks[activeChunkCount++] = c;
+    }
 
+    if (activeChunkCount === 0) {
+      this.mesh.poseBlender.endFrame();
+      return;
+    }
+
+    const sepRadius = aiCfg.separationRadius;
+    const sepRadiusSq = sepRadius * sepRadius;
+    const invSepCell = 1 / sepRadius;
+    const maxSepStep = aiCfg.separationSpeed * safeDt;
+    const maxSepChecks = aiCfg.maxSeparationChecks;
+
+    this.sepHead.fill(-1);
+    for (let a = 0; a < activeChunkCount; a++) {
+      let p = chunks.chunkHead[this.activeChunks[a]];
+      while (p >= 0) {
+        const cellX = Math.floor(posX[p] * invSepCell);
+        const cellZ = Math.floor(posZ[p] * invSepCell);
+        const bucket =
+          (Math.imul(cellX, 73856093) ^ Math.imul(cellZ, 19349663)) &
+          SEP_HASH_MASK;
+        this.sepNext[p] = this.sepHead[bucket];
+        this.sepHead[bucket] = p;
+        p = chunks.nextInChunk[p];
+      }
+    }
+
+    for (let a = 0; a < activeChunkCount; a++) {
+      const c = this.activeChunks[a];
       let i = chunks.chunkHead[c];
       while (i >= 0) {
         const next = chunks.nextInChunk[i];
@@ -248,12 +286,8 @@ export class EnemySystem {
             }
 
             const invDist = 1 / Math.sqrt(horizDistSq);
-            const nextX = posX[i] + dx * invDist * aiCfg.chaseSpeed * safeDt;
-            const nextZ = posZ[i] + dz * invDist * aiCfg.chaseSpeed * safeDt;
-            posX[i] = nextX;
-            posZ[i] = nextZ;
-            posY[i] = this.terrainHeight(nextX, nextZ);
-            this.mesh.markTransformDirty(i);
+            posX[i] += dx * invDist * aiCfg.chaseSpeed * safeDt;
+            posZ[i] += dz * invDist * aiCfg.chaseSpeed * safeDt;
             moved = true;
           }
         } else {
@@ -365,7 +399,58 @@ export class EnemySystem {
           chunks.setAiActive(i, newAiActive ? 1 : -1);
         }
 
+        if (curState === STATE_CHASE || curState === STATE_ATTACK) {
+          let repX = 0;
+          let repZ = 0;
+          const ex = posX[i];
+          const ez = posZ[i];
+          const cellX = Math.floor(ex * invSepCell);
+          const cellZ = Math.floor(ez * invSepCell);
+          let checks = 0;
+
+          for (let ox = -1; ox <= 1 && checks < maxSepChecks; ox++) {
+            for (let oz = -1; oz <= 1 && checks < maxSepChecks; oz++) {
+              const bucket =
+                (Math.imul(cellX + ox, 73856093) ^
+                  Math.imul(cellZ + oz, 19349663)) &
+                SEP_HASH_MASK;
+              let peer = this.sepHead[bucket];
+              while (peer >= 0 && checks < maxSepChecks) {
+                if (peer !== i) {
+                  checks++;
+                  const sdx = ex - posX[peer];
+                  const sdz = ez - posZ[peer];
+                  const sdSq = sdx * sdx + sdz * sdz;
+                  if (sdSq < sepRadiusSq) {
+                    if (sdSq > 1e-6) {
+                      const sd = Math.sqrt(sdSq);
+                      const push = (sepRadius - sd) / sepRadius;
+                      repX += (sdx / sd) * push;
+                      repZ += (sdz / sd) * push;
+                    } else {
+                      const angle = i * 2.39996323;
+                      repX += Math.cos(angle);
+                      repZ += Math.sin(angle);
+                    }
+                  }
+                }
+                peer = this.sepNext[peer];
+              }
+            }
+          }
+
+          if (repX !== 0 || repZ !== 0) {
+            const repLen = Math.sqrt(repX * repX + repZ * repZ);
+            const scale = (Math.min(1, repLen) * maxSepStep) / repLen;
+            posX[i] = ex + repX * scale;
+            posZ[i] = ez + repZ * scale;
+            moved = true;
+          }
+        }
+
         if (moved) {
+          posY[i] = this.terrainHeight(posX[i], posZ[i]);
+          this.mesh.markTransformDirty(i);
           const prevChunk = chunks.enemyChunk[i];
           const newChunk = chunks.move(
             i,

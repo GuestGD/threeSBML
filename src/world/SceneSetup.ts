@@ -2,9 +2,7 @@ import * as THREE from "three";
 import { RENDERER_CONFIG } from "../config/rendererConfig";
 import { GRID_CONFIG, SCENE_CONFIG } from "../config/worldConfig";
 import type { LoadedAssets } from "../loaders/AssetLoader";
-import type { GridLayoutInfo } from "../meshes/SkinnedBatchedMeshLod";
 import {
-  computeGroundSize,
   createHillGeometry,
   createTerrainHeightSampler,
   type HillShape,
@@ -23,7 +21,7 @@ export interface DemoSceneHandle {
 export function createDemoScene(
   renderer: THREE.WebGLRenderer,
   assets: LoadedAssets,
-  gridInfo: GridLayoutInfo,
+  groundSize: number,
   hill: HillShape,
 ): DemoSceneHandle {
   const scene = new THREE.Scene();
@@ -59,12 +57,6 @@ export function createDemoScene(
   );
   scene.add(dirLight);
 
-  // Adaptive ground plane sized to fit both the enemy grid and the hill
-  const groundSize = computeGroundSize(
-    gridInfo.gridWidth,
-    gridInfo.gridDepth,
-    hill,
-  );
   const repeatCount = Math.max(
     1,
     groundSize * GRID_CONFIG.groundTextureRepeatPerMeter,

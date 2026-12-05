@@ -11,4 +11,10 @@ export const AI_CONFIG = {
   minTurnDistSq: 1e-6,
   /** Normalized progress (0..1) of the attack clip when the sound plays */
   attackSoundProgress: 0.35,
+  /** Personal separation radius between active enemies in meters */
+  separationRadius: 1.15,
+  /** Repulsion speed in meters/sec used to prevent stacking/overdraw */
+  separationSpeed: 2.6,
+  /** Max peer checks per enemy across surrounding spatial hash cells (O(N)) */
+  maxSeparationChecks: 12,
 } as const;

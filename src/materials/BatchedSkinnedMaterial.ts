@@ -116,9 +116,31 @@ uniform vec4 uClipDesc[CLIP_DESC_COUNT];
 
 flat varying int vMapLayer;
 
+#ifdef SKIN_NORMALS
+mat3 quatToMat3(vec4 q) {
+  float x2 = q.x + q.x;
+  float y2 = q.y + q.y;
+  float z2 = q.z + q.z;
+  float xx = q.x * x2;
+  float xy = q.x * y2;
+  float xz = q.x * z2;
+  float yy = q.y * y2;
+  float yz = q.y * z2;
+  float zz = q.z * z2;
+  float wx = q.w * x2;
+  float wy = q.w * y2;
+  float wz = q.w * z2;
+  return mat3(
+    1.0 - (yy + zz), xy + wz, xz - wy,
+    xy - wz, 1.0 - (xx + zz), yz + wx,
+    xz + wy, yz - wx, 1.0 - (xx + yy)
+  );
+}
+#else
 vec3 rotateByQuat(vec4 q, vec3 v) {
   return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
 }
+#endif
 
 void fetchBone(int boneIndex, int row, out vec4 q, out vec3 t) {
   int xq = boneIndex * 2;
@@ -163,29 +185,34 @@ void fetchBone(int boneIndex, int row, out vec4 q, out vec3 t) {
 
   vec4 gq;
   vec3 gt;
+  mat3 gMat;
   vec3 skinnedNormal = vec3(0.0);
   vec3 skinnedPos = vec3(0.0);
 
   fetchBone(int(skinIndex.x + 0.5), g_row, gq, gt);
-  skinnedNormal += rotateByQuat(gq, objectNormal) * skinWeight.x;
-  skinnedPos += (rotateByQuat(gq, position) + gt) * skinWeight.x;
+  gMat = quatToMat3(gq);
+  skinnedNormal += (gMat * objectNormal) * skinWeight.x;
+  skinnedPos += (gMat * position + gt) * skinWeight.x;
   #if SKIN_INFLUENCES >= 2
     if (skinWeight.y > 0.0) {
       fetchBone(int(skinIndex.y + 0.5), g_row, gq, gt);
-      skinnedNormal += rotateByQuat(gq, objectNormal) * skinWeight.y;
-      skinnedPos += (rotateByQuat(gq, position) + gt) * skinWeight.y;
+      gMat = quatToMat3(gq);
+      skinnedNormal += (gMat * objectNormal) * skinWeight.y;
+      skinnedPos += (gMat * position + gt) * skinWeight.y;
     }
   #endif
   #if SKIN_INFLUENCES >= 4
     if (skinWeight.z > 0.0) {
       fetchBone(int(skinIndex.z + 0.5), g_row, gq, gt);
-      skinnedNormal += rotateByQuat(gq, objectNormal) * skinWeight.z;
-      skinnedPos += (rotateByQuat(gq, position) + gt) * skinWeight.z;
+      gMat = quatToMat3(gq);
+      skinnedNormal += (gMat * objectNormal) * skinWeight.z;
+      skinnedPos += (gMat * position + gt) * skinWeight.z;
     }
     if (skinWeight.w > 0.0) {
       fetchBone(int(skinIndex.w + 0.5), g_row, gq, gt);
-      skinnedNormal += rotateByQuat(gq, objectNormal) * skinWeight.w;
-      skinnedPos += (rotateByQuat(gq, position) + gt) * skinWeight.w;
+      gMat = quatToMat3(gq);
+      skinnedNormal += (gMat * objectNormal) * skinWeight.w;
+      skinnedPos += (gMat * position + gt) * skinWeight.w;
     }
   #endif
 

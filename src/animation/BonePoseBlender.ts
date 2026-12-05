@@ -94,6 +94,15 @@ export class BonePoseBlender {
 
     const row = this.nextRow++;
     const t = weight < 0 ? 0 : weight > 1 ? 1 : weight;
+    const rowFloats = this.texWidth * 4;
+    const dstBase = (this.firstDynamicRow + row) * rowFloats;
+
+    if (prevFrame === currFrame || t <= 0 || t >= 1) {
+      const srcFrame = t >= 1 ? currFrame : prevFrame;
+      const srcBase = srcFrame * rowFloats;
+      this.data.copyWithin(dstBase, srcBase, srcBase + rowFloats);
+      return this.firstDynamicRow + row;
+    }
 
     const src = this.localData;
     const localRowStride = this.maxBones * LOCAL_BONE_STRIDE;
@@ -103,8 +112,6 @@ export class BonePoseBlender {
     const parentIndices = rig.parentBoneIndices;
     const boneInverseMatrices = rig.boneInverseMatrices;
     const worldMat = this.worldMatrices;
-
-    const dstBase = (this.firstDynamicRow + row) * this.texWidth * 4;
 
     for (let o = 0; o < order.length; o++) {
       const bone = order[o];

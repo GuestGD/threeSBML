@@ -61,8 +61,8 @@ A high-performance **Three.js (WebGL2)** crowd rendering demo showcasing **Skinn
       - LOD0 (4 bone influences, dynamic crossfade enabled) & LOD1 (2
         influences): `MeshStandardMaterial` — GGX PBR + PMREM IBL
         (`envMapIntensity`, `roughness`, `metalness`).
-      - LOD2 (1 influence): `MeshLambertMaterial` — vertex-lit diffuse,
-        eliminating per-fragment GGX PBR and PMREM envMap lookups.
+      - LOD2 (1 influence): `MeshLambertMaterial` — per-pixel Lambert diffuse,
+        eliminating GGX PBR and PMREM envMap lookups.
       - LOD3+ (1 influence): `MeshBasicMaterial` with brightness compensation
         (color: 0xc8c4be) and `SKIN_NORMALS` disabled — skips normal
         skinning/normalization in the vertex shader and lighting in the fragment

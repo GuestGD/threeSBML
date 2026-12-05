@@ -513,16 +513,22 @@ function bakeSingleClipData(
 
       // Parent-relative local transform for hierarchy-correct crossfades.
       const parent = parentBoneIndices[b];
-      if (parent >= 0) {
-        _parentWorldInverse.copy(bones[parent].matrixWorld).invert();
-        _localMat.multiplyMatrices(_parentWorldInverse, bone.matrixWorld);
-      } else if (useBindInverse) {
-        _localMat.multiplyMatrices(skinnedMesh.bindMatrixInverse, bone.matrixWorld);
+      if (parent >= 0 && bone.matrixAutoUpdate) {
+        _localPos.copy(bone.position);
+        _localQuat.copy(bone.quaternion).normalize();
+        _localScale.copy(bone.scale);
       } else {
-        _localMat.copy(bone.matrixWorld);
+        if (parent >= 0) {
+          _parentWorldInverse.copy(bones[parent].matrixWorld).invert();
+          _localMat.multiplyMatrices(_parentWorldInverse, bone.matrixWorld);
+        } else if (useBindInverse) {
+          _localMat.multiplyMatrices(skinnedMesh.bindMatrixInverse, bone.matrixWorld);
+        } else {
+          _localMat.copy(bone.matrixWorld);
+        }
+        _localMat.decompose(_localPos, _localQuat, _localScale);
+        _localQuat.normalize();
       }
-      _localMat.decompose(_localPos, _localQuat, _localScale);
-      _localQuat.normalize();
 
       localData[localBase + 0] = _localQuat.x;
       localData[localBase + 1] = _localQuat.y;

@@ -88,12 +88,16 @@ export class DemoApp {
     );
 
     if (this.device.isTouch) {
-      this.mobileControls = new MobileControls(this.container, {
-        onPauseChange: (paused) => this.setPaused(paused),
-        onMove: (strafe, forward) =>
-          this.session?.playerController.setTouchMove(strafe, forward),
-        onLook: (dx, dy) => this.session?.playerController.applyTouchLook(dx, dy),
-      });
+      this.mobileControls = new MobileControls(
+        this.container,
+        {
+          onPauseChange: (paused) => this.setPaused(paused),
+          onMove: (strafe, forward) =>
+            this.session?.playerController.setTouchMove(strafe, forward),
+          onLook: (dx, dy) => this.session?.playerController.applyTouchLook(dx, dy),
+        },
+        this.device,
+      );
     }
 
     this.onResizeBound = () => {
@@ -206,7 +210,7 @@ export class DemoApp {
       const sceneHandle = createDemoScene(
         this.renderer,
         assets,
-        batchedMesh.gridInfo,
+        groundSize,
         hill,
       );
       currentSceneHandle = sceneHandle;
