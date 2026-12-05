@@ -181,7 +181,7 @@ void fetchBone(int boneIndex, int row, out vec4 q, out vec3 t) {
 
 #ifdef USE_BATCHING
   vec4 g_inst = texelFetch(
-    instanceDataTexture,
+    ${u.instanceDataTexture},
     ivec2(g_instId & ${INSTANCE_DATA_TEX_MASK}, g_instId >> ${INSTANCE_DATA_TEX_SHIFT}),
     0
   );
@@ -247,7 +247,7 @@ void fetchBone(int boneIndex, int row, out vec4 q, out vec3 t) {
         `#include <begin_vertex>
 #ifdef USE_BATCHING
   vec4 g_inst = texelFetch(
-    instanceDataTexture,
+    ${u.instanceDataTexture},
     ivec2(g_instId & ${INSTANCE_DATA_TEX_MASK}, g_instId >> ${INSTANCE_DATA_TEX_SHIFT}),
     0
   );

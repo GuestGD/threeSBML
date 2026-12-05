@@ -16,8 +16,8 @@ export const BONE_TEX_FLOATS_PER_BONE = BONE_TEXELS_PER_BONE * 4;
 export const WORLD_MATRIX_STRIDE = 12;
 export const INVERSE_BIND_MATRIX_STRIDE = 16;
 
-const CROSSFADE_DESKTOP_BUDGET_SUM = LOD_CONFIG.tiers.reduce(
-  (sum, tier) => sum + (tier.crossfade ? (tier.desktopBudget ?? 0) : 0),
+const CROSSFADE_MAX_BUDGET_SUM = LOD_CONFIG.tiers.reduce(
+  (sum, tier) => sum + (tier.crossfade ? (Math.max(tier.desktopBudget ?? 0, tier.mobileBudget ?? 0)) : 0),
   0,
 );
 const MIN_DYNAMIC_POSE_ROWS = 64;
@@ -39,7 +39,7 @@ export const ANIMATION_CONFIG = {
    */
   dynamicPoseRows: Math.max(
     MIN_DYNAMIC_POSE_ROWS,
-    CROSSFADE_DESKTOP_BUDGET_SUM + DYNAMIC_POSE_ROW_HEADROOM,
+    CROSSFADE_MAX_BUDGET_SUM + DYNAMIC_POSE_ROW_HEADROOM,
   ),
   /** W-component stored in the bone translation texel */
   translationTexelW: 1.0,

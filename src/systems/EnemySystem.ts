@@ -18,7 +18,7 @@ const STATE_DANCE = ANIM_STATE_INDEX.dance;
 const STATE_CHASE = ANIM_STATE_INDEX.chase;
 const STATE_ATTACK = ANIM_STATE_INDEX.attack;
 const TWO_PI = Math.PI * 2;
-const SEP_HASH_SIZE = 2048;
+const SEP_HASH_SIZE = AI_CONFIG.separationHashSize;
 const SEP_HASH_MASK = SEP_HASH_SIZE - 1;
 
 function rotateTowards(
@@ -54,6 +54,8 @@ export class EnemySystem {
   private readonly blendCandidatesDistSq: Float32Array;
   private readonly blendOrder: Int32Array;
   private readonly activeChunks: Int32Array;
+  private readonly sepChunks: Int32Array;
+  private readonly sepChunkStamp: Uint32Array;
   private readonly sepHead = new Int32Array(SEP_HASH_SIZE);
   private readonly sepNext: Int32Array;
 
@@ -100,6 +102,8 @@ export class EnemySystem {
     this.blendCandidatesDistSq = new Float32Array(blendCapacity);
     this.blendOrder = new Int32Array(blendCapacity);
     this.activeChunks = new Int32Array(mesh.chunks.chunkCount);
+    this.sepChunks = new Int32Array(mesh.chunks.chunkCount);
+    this.sepChunkStamp = new Uint32Array(mesh.chunks.chunkCount);
     this.sepNext = new Int32Array(count);
 
     const initialStateKey = AI_CONFIG.initialState;
@@ -187,6 +191,7 @@ export class EnemySystem {
     this.frameCounter = (this.frameCounter + 1) >>> 0;
     if (this.frameCounter === 0) {
       this.updatedFrame.fill(0);
+      this.sepChunkStamp.fill(0);
       this.frameCounter = 1;
     }
     const frameId = this.frameCounter;
@@ -214,9 +219,36 @@ export class EnemySystem {
     const maxSepStep = aiCfg.separationSpeed * safeDt;
     const maxSepChecks = aiCfg.maxSeparationChecks;
 
-    this.sepHead.fill(-1);
+    const cols = chunks.cols;
+    const chunkSpan = Math.max(1, Math.ceil(sepRadius / chunks.chunkSize));
+    let sepChunkCount = 0;
     for (let a = 0; a < activeChunkCount; a++) {
-      let p = chunks.chunkHead[this.activeChunks[a]];
+      const c = this.activeChunks[a];
+      const cx = c % cols;
+      const cz = (c / cols) | 0;
+      const minNx = Math.max(0, cx - chunkSpan);
+      const maxNx = Math.min(cols - 1, cx + chunkSpan);
+      const minNz = Math.max(0, cz - chunkSpan);
+      const maxNz = Math.min(cols - 1, cz + chunkSpan);
+      for (let nz = minNz; nz <= maxNz; nz++) {
+        const rowOffset = nz * cols;
+        for (let nx = minNx; nx <= maxNx; nx++) {
+          const nc = rowOffset + nx;
+          if (
+            chunks.chunkHead[nc] === -1 ||
+            this.sepChunkStamp[nc] === frameId
+          ) {
+            continue;
+          }
+          this.sepChunkStamp[nc] = frameId;
+          this.sepChunks[sepChunkCount++] = nc;
+        }
+      }
+    }
+
+    this.sepHead.fill(-1);
+    for (let s = 0; s < sepChunkCount; s++) {
+      let p = chunks.chunkHead[this.sepChunks[s]];
       while (p >= 0) {
         const cellX = Math.floor(posX[p] * invSepCell);
         const cellZ = Math.floor(posZ[p] * invSepCell);
@@ -309,10 +341,10 @@ export class EnemySystem {
           }
 
           if (this.animProgress[i] >= aiCfg.attackCompleteThreshold) {
-            if (distSq > deaggroSq) {
-              nextState = STATE_DANCE;
-            } else if (distSq <= attackRangeSq) {
+            if (distSq <= attackRangeSq) {
               restartAttack = true;
+            } else if (distSq > deaggroSq) {
+              nextState = STATE_DANCE;
             } else {
               nextState = STATE_CHASE;
             }
@@ -398,8 +430,8 @@ export class EnemySystem {
           this.aiActiveFlag[i] = newAiActive ? 1 : 0;
           chunks.setAiActive(i, newAiActive ? 1 : -1);
         }
-
-        if (curState === STATE_CHASE || curState === STATE_ATTACK) {
+const postState = this.state[i];
+        if (postState === STATE_CHASE || postState === STATE_ATTACK) {
           let repX = 0;
           let repZ = 0;
           const ex = posX[i];

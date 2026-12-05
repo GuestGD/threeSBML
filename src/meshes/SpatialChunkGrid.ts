@@ -16,7 +16,7 @@ export class SpatialChunkGrid {
   public readonly chunkAiActiveCount: Uint32Array;
   public readonly chunkCompactLodCount: Uint32Array;
 
-  private readonly cols: number;
+  public readonly cols: number;
   private readonly halfWorld: number;
   private readonly origin: number;
 

@@ -31,11 +31,15 @@ export function createDemoScene(
 
   const width = window.innerWidth;
   const height = window.innerHeight;
+  const farPlane = Math.max(
+    RENDERER_CONFIG.far,
+    Math.ceil(groundSize * Math.SQRT2 + hill.height + 64),
+  );
   const camera = new THREE.PerspectiveCamera(
     RENDERER_CONFIG.fov,
     width / Math.max(1, height),
     RENDERER_CONFIG.near,
-    RENDERER_CONFIG.far,
+    farPlane,
   );
   camera.rotation.order = RENDERER_CONFIG.cameraRotationOrder;
 

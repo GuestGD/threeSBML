@@ -117,13 +117,18 @@ export async function loadAllDemoAssets(
 
   let aborted = false;
 
-  const track = async <T>(label: string, promise: Promise<T>): Promise<T> => {
-    const result = await promise;
-    if (!aborted) {
-      completed++;
-      onProgress?.(completed, total, label);
-    }
-    return result;
+  const assetPromises: Promise<unknown>[] = [];
+  const track = <T>(label: string, promise: Promise<T>): Promise<T> => {
+    const tracked = (async (): Promise<T> => {
+      const result = await promise;
+      if (!aborted) {
+        completed++;
+        onProgress?.(completed, total, label);
+      }
+      return result;
+    })();
+    assetPromises.push(tracked);
+    return tracked;
   };
 
   let loadedEnemiesDiffuseArray: THREE.CompressedTexture | null = null;
@@ -244,6 +249,7 @@ export async function loadAllDemoAssets(
           track(
             assetLabelFromPath(def.attackSoundPath),
             audioLoader.loadAsync(def.attackSoundPath).then((buf) => {
+              if (aborted) return buf;
               attackSounds.set(def.id, buf);
               return buf;
             }),
@@ -271,6 +277,7 @@ export async function loadAllDemoAssets(
     };
   } catch (err) {
     aborted = true;
+    await Promise.allSettled(assetPromises);
     releaseAll();
     throw err;
   } finally {

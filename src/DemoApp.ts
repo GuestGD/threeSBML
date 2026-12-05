@@ -77,7 +77,12 @@ export class DemoApp {
       this.container,
       this.device.isTouch,
       (enemiesPerType) => {
-        // The tap is a user gesture, so fullscreen can be requested here.
+        // The tap/click is a user gesture: resume WebAudio and request fullscreen synchronously.
+        const audioCtx =
+          THREE.AudioContext.getContext() as unknown as globalThis.AudioContext;
+        if (audioCtx && audioCtx.state === "suspended") {
+          void audioCtx.resume().catch(() => {});
+        }
         this.mobileControls?.requestFullscreen();
         void this.startSession(enemiesPerType);
       },
@@ -365,12 +370,14 @@ export class DemoApp {
     this.audioUnlockBound = unlock;
     window.addEventListener("pointerdown", unlock, { passive: true });
     window.addEventListener("touchend", unlock, { passive: true });
+    window.addEventListener("keydown", unlock, { passive: true });
   }
 
   private unbindAudioUnlock(): void {
     if (!this.audioUnlockBound) return;
     window.removeEventListener("pointerdown", this.audioUnlockBound);
     window.removeEventListener("touchend", this.audioUnlockBound);
+    window.removeEventListener("keydown", this.audioUnlockBound);
     this.audioUnlockBound = null;
   }
 
