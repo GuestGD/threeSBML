@@ -35,8 +35,8 @@ export const LOD_CONFIG = {
   compactDistMarginSq: 1,
   /** Adaptive LOD compression & near behind-camera culling */
   adaptiveLod: {
-    /** Minimum LOD distance multiplier when all 3 surround rings are occupied */
-    minDistanceScale: 0.45,
+    /** Per-LOD minimum distance multipliers (LOD0..LOD3) when all 3 surround rings are occupied */
+    minDistanceScales: [0.5, 0.6, 0.68, 0.75] as readonly number[],
     /** Ring occupancy ratio (0..1) where distance compression begins */
     startOccupancy: 0.35,
     /** Ring occupancy ratio (0..1) where distance reaches minDistanceScale */

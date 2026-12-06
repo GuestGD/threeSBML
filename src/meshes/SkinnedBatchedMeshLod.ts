@@ -188,7 +188,9 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
   private readonly _projScreenMatrix = new THREE.Matrix4();
   private readonly _frustum = new THREE.Frustum();
   private readonly _camDir = new THREE.Vector3();
-  private lodScale = 1;
+  private crowdCompression = 0;
+  private readonly lodMinScales: Float32Array;
+  private readonly lodScaleSqByLevel: Float32Array;
 
   private readonly candIdx: Int32Array[] = [];
   private readonly candDistSq: Float32Array[] = [];
@@ -240,6 +242,15 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
     this.acceptedCount = new Int32Array(Math.max(1, this.bgLod));
     this.compactHasDirtyRows = new Uint8Array(Math.max(1, this.bgLod));
     this.crossfadeByLod = new Uint8Array(totalLods);
+
+    const minScalesCfg = LOD_CONFIG.adaptiveLod.minDistanceScales;
+    this.lodMinScales = new Float32Array(Math.max(1, this.bgLod));
+    this.lodScaleSqByLevel = new Float32Array(Math.max(1, this.bgLod));
+    for (let l = 0; l < this.lodMinScales.length; l++) {
+      this.lodMinScales[l] =
+        minScalesCfg[Math.min(l, minScalesCfg.length - 1)] ?? 1;
+      this.lodScaleSqByLevel[l] = 1;
+    }
 
     this.lodDistSqByType = [];
     for (let t = 0; t < typeCount; t++) {
@@ -747,18 +758,24 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
 
     const adapt = LOD_CONFIG.adaptiveLod;
     const occSpan = Math.max(1e-4, adapt.fullOccupancy - adapt.startOccupancy);
-    const occNorm = Math.max(
+    const targetCompression = Math.max(
       0,
       Math.min(1, (crowdOccupancy - adapt.startOccupancy) / occSpan),
     );
-    const targetLodScale = 1 - occNorm * (1 - adapt.minDistanceScale);
     if (dt > 0) {
       const blend = 1 - Math.exp(-adapt.smoothSpeed * dt);
-      this.lodScale += (targetLodScale - this.lodScale) * blend;
+      this.crowdCompression +=
+        (targetCompression - this.crowdCompression) * blend;
     } else {
-      this.lodScale = targetLodScale;
+      this.crowdCompression = targetCompression;
     }
-    const lodScaleSq = this.lodScale * this.lodScale;
+    const comp = this.crowdCompression;
+    for (let l = 0; l < this.lodScaleSqByLevel.length; l++) {
+      const s = 1 - comp * (1 - this.lodMinScales[l]);
+      this.lodScaleSqByLevel[l] = s * s;
+    }
+    const furthestScaleSq =
+      this.lodScaleSqByLevel[this.lodScaleSqByLevel.length - 1];
 
     camera.updateMatrixWorld();
     camera.getWorldDirection(this._camDir);
@@ -777,7 +794,7 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
 
     const budgets = this.compactCapacity;
     const bgLod = this.bgLod;
-    const effectiveMaxCompactDistSq = this.maxCompactDistSq * lodScaleSq;
+    const effectiveMaxCompactDistSq = this.maxCompactDistSq * furthestScaleSq;
     const hysteresisFactor = Math.max(
       LOD_CONFIG.minHysteresisFactor,
       LOD_CONFIG.hysteresisFactor,
@@ -869,9 +886,10 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
         }
         if (!behindCamera) {
           const thresholds = this.lodDistSqByType[this.enemyType[i]];
+          const scalesSq = this.lodScaleSqByLevel;
           for (let l = 0; l < thresholds.length; l++) {
             const effDistSq = curLod <= l ? distSq * hysteresisFactor : distSq;
-            if (effDistSq <= thresholds[l] * lodScaleSq) {
+            if (effDistSq <= thresholds[l] * scalesSq[l]) {
               targetLod = l;
               break;
             }
