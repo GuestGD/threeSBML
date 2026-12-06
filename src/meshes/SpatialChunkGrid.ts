@@ -17,10 +17,13 @@ export class SpatialChunkGrid {
   public readonly chunkVisible: Uint8Array;
   public readonly chunkAiActiveCount: Uint32Array;
   public readonly chunkCompactLodCount: Uint32Array;
+  public readonly activeAiChunks: Int32Array;
+  public activeAiChunkCount = 0;
 
   public readonly cols: number;
   private readonly halfWorld: number;
-  private readonly origin: number;
+  public readonly origin: number;
+  private readonly activeAiChunkPos: Int32Array;
 
   constructor(
     totalEnemies: number,
@@ -56,6 +59,9 @@ export class SpatialChunkGrid {
     this.chunkVisible = new Uint8Array(this.chunkCount);
     this.chunkAiActiveCount = new Uint32Array(this.chunkCount);
     this.chunkCompactLodCount = new Uint32Array(this.chunkCount);
+    this.activeAiChunks = new Int32Array(this.chunkCount);
+    this.activeAiChunkPos = new Int32Array(this.chunkCount);
+    this.activeAiChunkPos.fill(-1);
 
     const hillRadiusSq = hill && hill.radius > 0 ? hill.radius * hill.radius : 0;
 
@@ -119,7 +125,7 @@ export class SpatialChunkGrid {
     if (next !== -1) this.prevInChunk[next] = prev;
 
     // Transfer counters
-    if (isAiActive) this.chunkAiActiveCount[oldChunk]--;
+    if (isAiActive) this.updateAiChunkCount(oldChunk, -1);
     if (isCompactLod) this.chunkCompactLodCount[oldChunk]--;
 
     // Link into new chunk
@@ -130,16 +136,36 @@ export class SpatialChunkGrid {
     if (head !== -1) this.prevInChunk[head] = enemyId;
     this.chunkHead[newChunk] = enemyId;
 
-    if (isAiActive) this.chunkAiActiveCount[newChunk]++;
+    if (isAiActive) this.updateAiChunkCount(newChunk, 1);
     if (isCompactLod) this.chunkCompactLodCount[newChunk]++;
 
     return newChunk;
   }
 
+  private updateAiChunkCount(chunkId: number, delta: number): void {
+    const prev = this.chunkAiActiveCount[chunkId];
+    const next = prev + delta;
+    this.chunkAiActiveCount[chunkId] = next;
+    if (prev === 0 && next > 0) {
+      const pos = this.activeAiChunkCount++;
+      this.activeAiChunks[pos] = chunkId;
+      this.activeAiChunkPos[chunkId] = pos;
+    } else if (prev > 0 && next === 0) {
+      const pos = this.activeAiChunkPos[chunkId];
+      const lastPos = --this.activeAiChunkCount;
+      if (pos !== lastPos) {
+        const movedChunk = this.activeAiChunks[lastPos];
+        this.activeAiChunks[pos] = movedChunk;
+        this.activeAiChunkPos[movedChunk] = pos;
+      }
+      this.activeAiChunkPos[chunkId] = -1;
+    }
+  }
+
   public setAiActive(enemyId: number, delta: 1 | -1): void {
     const chunkId = this.enemyChunk[enemyId];
     if (chunkId === -1) return;
-    this.chunkAiActiveCount[chunkId] += delta;
+    this.updateAiChunkCount(chunkId, delta);
   }
 
   public setCompactLod(enemyId: number, delta: 1 | -1): void {

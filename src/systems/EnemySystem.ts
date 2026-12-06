@@ -45,20 +45,36 @@ export class EnemySystem {
   private readonly transitionProgress: Float32Array;
   private readonly attackSoundPlayed: Uint8Array;
   private readonly attackRangeSq: Float32Array;
+  private readonly meleeEligibleByType: Uint8Array;
+  private readonly wakeRadius: number;
   private readonly wakeRadiusSq: number;
   private readonly aiActiveFlag: Uint8Array;
+  private readonly engaged: Uint8Array;
   private readonly updatedFrame: Uint32Array;
   private frameCounter = 0;
-  /** Zero-GC preallocated buffers for crossfade candidate sorting and separation. */
+
+  /** Tactical surround ring slots around the player (3 rings × 16 slots = 48). */
+  private readonly ringCount: number;
+  private readonly slotsPerRing: number;
+  private readonly totalRingSlots: number;
+  private readonly ringReleaseDistSq: Float32Array;
+  private readonly slotOffsetX: Float32Array;
+  private readonly slotOffsetZ: Float32Array;
+  private readonly slotRing: Uint8Array;
+  private readonly slotOwner: Int32Array;
+  private readonly assignedRingSlot: Int16Array;
+  private occupiedRingSlots = 0;
+
+  /** Zero-GC preallocated buffers for crossfade candidate sorting, chunks, and separation. */
   private readonly blendCandidatesIdx: Int32Array;
   private readonly blendCandidatesDistSq: Float32Array;
   private readonly blendOrder: Int32Array;
   private readonly activeChunks: Int32Array;
+  private readonly activeChunkStamp: Uint32Array;
   private readonly sepChunks: Int32Array;
   private readonly sepChunkStamp: Uint32Array;
   private readonly sepHead = new Int32Array(SEP_HASH_SIZE);
   private readonly sepNext: Int32Array;
-
   constructor(
     private readonly mesh: SkinnedBatchedMeshLod,
     private readonly baked: CombinedBakedAnimations,
@@ -77,12 +93,42 @@ export class EnemySystem {
     this.transitionProgress = new Float32Array(count);
     this.attackSoundPlayed = new Uint8Array(count);
     this.aiActiveFlag = new Uint8Array(count);
+    this.engaged = new Uint8Array(count);
     this.updatedFrame = new Uint32Array(count);
+
+    const ringCfg = AI_CONFIG.surroundRings;
+    this.ringCount = ringCfg.radii.length;
+    this.slotsPerRing = ringCfg.slotsPerRing;
+    this.totalRingSlots = this.ringCount * this.slotsPerRing;
+    this.ringReleaseDistSq = new Float32Array(this.ringCount);
+    this.slotOffsetX = new Float32Array(this.totalRingSlots);
+    this.slotOffsetZ = new Float32Array(this.totalRingSlots);
+    this.slotRing = new Uint8Array(this.totalRingSlots);
+    this.slotOwner = new Int32Array(this.totalRingSlots);
+    this.slotOwner.fill(-1);
+    this.assignedRingSlot = new Int16Array(count);
+    this.assignedRingSlot.fill(-1);
+
+    const sectorAngle = TWO_PI / this.slotsPerRing;
+    for (let r = 0; r < this.ringCount; r++) {
+      const radius = ringCfg.radii[r];
+      const rel = radius + ringCfg.ringReleaseMargin;
+      this.ringReleaseDistSq[r] = rel * rel;
+      const angleOffset = (r & 1) * ringCfg.ringAngleStagger * sectorAngle;
+      for (let s = 0; s < this.slotsPerRing; s++) {
+        const idx = r * this.slotsPerRing + s;
+        const angle = s * sectorAngle + angleOffset;
+        this.slotOffsetX[idx] = Math.sin(angle) * radius;
+        this.slotOffsetZ[idx] = Math.cos(angle) * radius;
+        this.slotRing[idx] = r;
+      }
+    }
 
     const aggroSq = AI_CONFIG.aggroRadius * AI_CONFIG.aggroRadius;
     let maxAttackRangeSq = 0;
     const typeCount = this.baked.rigs.length;
     this.attackRangeSq = new Float32Array(typeCount);
+    this.meleeEligibleByType = new Uint8Array(typeCount);
     for (let t = 0; t < typeCount; t++) {
       const range = Math.max(
         AI_CONFIG.minAttackRange,
@@ -90,9 +136,12 @@ export class EnemySystem {
       );
       const rangeSq = range * range;
       this.attackRangeSq[t] = rangeSq;
+      this.meleeEligibleByType[t] =
+        range <= ringCfg.maxMeleeRangeForSlots ? 1 : 0;
       if (rangeSq > maxAttackRangeSq) maxAttackRangeSq = rangeSq;
     }
     this.wakeRadiusSq = Math.max(aggroSq, maxAttackRangeSq);
+    this.wakeRadius = Math.sqrt(this.wakeRadiusSq);
 
     const blendCapacity = Math.max(
       1,
@@ -102,6 +151,7 @@ export class EnemySystem {
     this.blendCandidatesDistSq = new Float32Array(blendCapacity);
     this.blendOrder = new Int32Array(blendCapacity);
     this.activeChunks = new Int32Array(mesh.chunks.chunkCount);
+    this.activeChunkStamp = new Uint32Array(mesh.chunks.chunkCount);
     this.sepChunks = new Int32Array(mesh.chunks.chunkCount);
     this.sepChunkStamp = new Uint32Array(mesh.chunks.chunkCount);
     this.sepNext = new Int32Array(count);
@@ -130,10 +180,7 @@ export class EnemySystem {
         typeIdx * ANIM_STATE_COUNT + initialStateIdx,
         this.mesh.texLayer[i],
       );
-      const y = this.terrainHeight(
-        this.mesh.posX[i],
-        this.mesh.posZ[i],
-      );
+      const y = this.terrainHeight(this.mesh.posX[i], this.mesh.posZ[i]);
       if (y !== this.mesh.posY[i]) {
         this.mesh.posY[i] = y;
         this.mesh.markTransformDirty(i);
@@ -141,6 +188,65 @@ export class EnemySystem {
 
       this.aiActiveFlag[i] = 0;
     }
+  }
+
+  /** Normalized occupancy (0..1) of the 3 melee surround rings around the player. */
+  public get ringOccupancy(): number {
+    return this.totalRingSlots > 0
+      ? this.occupiedRingSlots / this.totalRingSlots
+      : 0;
+  }
+
+  private releaseRingSlot(enemyId: number): void {
+    const slot = this.assignedRingSlot[enemyId];
+    if (slot >= 0) {
+      this.slotOwner[slot] = -1;
+      this.assignedRingSlot[enemyId] = -1;
+      this.occupiedRingSlots--;
+    }
+  }
+
+  private claimOrUpgradeRingSlot(
+    enemyId: number,
+    ex: number,
+    ez: number,
+    px: number,
+    pz: number,
+  ): number {
+    const curSlot = this.assignedRingSlot[enemyId];
+    const maxSearchRing =
+      curSlot >= 0 ? this.slotRing[curSlot] : this.ringCount;
+    if (maxSearchRing === 0) return curSlot;
+
+    const slotsPerRing = this.slotsPerRing;
+    for (let r = 0; r < maxSearchRing; r++) {
+      const base = r * slotsPerRing;
+      let bestSlot = -1;
+      let bestDistSq = Infinity;
+      for (let s = 0; s < slotsPerRing; s++) {
+        const slotIdx = base + s;
+        if (this.slotOwner[slotIdx] !== -1) continue;
+        const sdx = px + this.slotOffsetX[slotIdx] - ex;
+        const sdz = pz + this.slotOffsetZ[slotIdx] - ez;
+        const dSq = sdx * sdx + sdz * sdz;
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq;
+          bestSlot = slotIdx;
+        }
+      }
+      if (bestSlot >= 0) {
+        if (curSlot >= 0) {
+          this.slotOwner[curSlot] = -1;
+        } else {
+          this.occupiedRingSlots++;
+        }
+        this.slotOwner[bestSlot] = enemyId;
+        this.assignedRingSlot[enemyId] = bestSlot;
+        return bestSlot;
+      }
+    }
+
+    return curSlot;
   }
 
   private computeGpuAnimProgress(
@@ -219,8 +325,17 @@ export class EnemySystem {
     const pz = playerPos.z;
 
     const aiCfg = AI_CONFIG;
+    const ringCfg = aiCfg.surroundRings;
     const aggroSq = aiCfg.aggroRadius * aiCfg.aggroRadius;
     const deaggroSq = aiCfg.deaggroRadius * aiCfg.deaggroRadius;
+    const slotClaimSq = ringCfg.slotClaimRadius * ringCfg.slotClaimRadius;
+    const ring0AttackSq =
+      ringCfg.ring0AttackArrivalRadius * ringCfg.ring0AttackArrivalRadius;
+    const slotArrivalSq = ringCfg.slotArrivalRadius * ringCfg.slotArrivalRadius;
+    const slotLeaveSq = ringCfg.slotLeaveRadius * ringCfg.slotLeaveRadius;
+    const flankAlignCos = ringCfg.flankAlignCos;
+    const ring0DetourBase = ringCfg.radii[0] + ringCfg.flankDetourClearance;
+    const overflowHoldR = ringCfg.overflowHoldRadius;
     const crossfadeDur = Math.max(
       ANIMATION_CONFIG.minCrossfadeDurationSec,
       ANIMATION_CONFIG.crossfadeDuration,
@@ -245,21 +360,42 @@ export class EnemySystem {
     this.frameCounter = (this.frameCounter + 1) >>> 0;
     if (this.frameCounter === 0) {
       this.updatedFrame.fill(0);
+      this.activeChunkStamp.fill(0);
       this.sepChunkStamp.fill(0);
       this.frameCounter = 1;
     }
     const frameId = this.frameCounter;
 
     let activeChunkCount = 0;
-    for (let c = 0; c < chunks.chunkCount; c++) {
-      if (chunks.chunkHead[c] === -1) continue;
-      if (
-        chunks.chunkAiActiveCount[c] === 0 &&
-        chunks.distSqToChunk(c, px, pz) > this.wakeRadiusSq
-      ) {
+    for (let k = 0; k < chunks.activeAiChunkCount; k++) {
+      const c = chunks.activeAiChunks[k];
+      if (chunks.chunkHead[c] === -1 || this.activeChunkStamp[c] === frameId) {
         continue;
       }
+      this.activeChunkStamp[c] = frameId;
       this.activeChunks[activeChunkCount++] = c;
+    }
+
+    const cols = chunks.cols;
+    const chunkSize = chunks.chunkSize;
+    const origin = chunks.origin;
+    const wakeR = this.wakeRadius;
+    const minWx = Math.max(0, Math.floor((px - wakeR - origin) / chunkSize));
+    const maxWx = Math.min(cols - 1, Math.floor((px + wakeR - origin) / chunkSize));
+    const minWz = Math.max(0, Math.floor((pz - wakeR - origin) / chunkSize));
+    const maxWz = Math.min(cols - 1, Math.floor((pz + wakeR - origin) / chunkSize));
+    for (let cz = minWz; cz <= maxWz; cz++) {
+      const rowOffset = cz * cols;
+      for (let cx = minWx; cx <= maxWx; cx++) {
+        const c = rowOffset + cx;
+        if (chunks.chunkHead[c] === -1 || this.activeChunkStamp[c] === frameId) {
+          continue;
+        }
+        if (chunks.distSqToChunk(c, px, pz) <= this.wakeRadiusSq) {
+          this.activeChunkStamp[c] = frameId;
+          this.activeChunks[activeChunkCount++] = c;
+        }
+      }
     }
 
     if (activeChunkCount === 0) {
@@ -269,6 +405,8 @@ export class EnemySystem {
 
     const sepRadius = aiCfg.separationRadius;
     const sepRadiusSq = sepRadius * sepRadius;
+    const slotSepRadiusSq =
+      ringCfg.slotSeparationRadius * ringCfg.slotSeparationRadius;
     const invSepCell = 1 / sepRadius;
     const maxSepStep = aiCfg.separationSpeed * safeDt;
     const maxSepChecks = aiCfg.maxSeparationChecks;
@@ -285,15 +423,18 @@ export class EnemySystem {
         }
         this.updatedFrame[i] = frameId;
 
-        const dx = px - posX[i];
+        const ex = posX[i];
+        const ez = posZ[i];
+        const dx = px - ex;
         const dy = py - posY[i];
-        const dz = pz - posZ[i];
+        const dz = pz - ez;
         const horizDistSq = dx * dx + dz * dz;
         const distSq = horizDistSq + dy * dy;
 
         const curState = this.state[i];
         const typeIdx = enemyType[i];
         const attackRangeSq = this.attackRangeSq[typeIdx];
+        const isMelee = this.meleeEligibleByType[typeIdx] === 1;
         const rig = rigs[typeIdx];
         const clip = rig.clips[ENEMY_ANIM_STATES[curState]];
 
@@ -306,22 +447,164 @@ export class EnemySystem {
           }
         }
 
-        // --- 2. State transition logic ---
+        // --- Ring slot management for melee units ---
+        let mySlot = this.assignedRingSlot[i];
+        if (distSq > deaggroSq) {
+          this.engaged[i] = 0;
+          if (mySlot >= 0) {
+            this.releaseRingSlot(i);
+            mySlot = -1;
+          }
+        } else if (distSq <= attackRangeSq || distSq <= aggroSq) {
+          this.engaged[i] = 1;
+        }
+
+        if (this.engaged[i] === 1 && isMelee) {
+          if (
+            mySlot >= 0 &&
+            distSq > this.ringReleaseDistSq[this.slotRing[mySlot]]
+          ) {
+            this.releaseRingSlot(i);
+            mySlot = -1;
+          }
+          if (distSq <= slotClaimSq) {
+            mySlot = this.claimOrUpgradeRingSlot(i, ex, ez, px, pz);
+          }
+        } else if (mySlot >= 0) {
+          this.releaseRingSlot(i);
+          mySlot = -1;
+        }
+        // --- Resolve movement steering target + flanking detour ---
+        let steerDx = dx;
+        let steerDz = dz;
+        let steerDistSq = horizDistSq;
+        let isFlanking = false;
+        let isWaitingHold = false;
+        let slotDistSq = horizDistSq;
+        let myRing = -1;
+
+        if (mySlot >= 0) {
+          myRing = this.slotRing[mySlot];
+          const sx = this.slotOffsetX[mySlot];
+          const sz = this.slotOffsetZ[mySlot];
+          const sdx = px + sx - ex;
+          const sdz = pz + sz - ez;
+          slotDistSq = sdx * sdx + sdz * sdz;
+          steerDx = sdx;
+          steerDz = sdz;
+          steerDistSq = slotDistSq;
+          isWaitingHold = myRing > 0;
+
+          const slotR = ringCfg.radii[myRing];
+          const horizDist = Math.sqrt(horizDistSq);
+          if (horizDist > 0.25 && slotR > 0) {
+            const invH = 1 / horizDist;
+            const ux = -dx * invH;
+            const uz = -dz * invH;
+            const align = (ux * sx + uz * sz) / slotR;
+            if (align < flankAlignCos) {
+              isFlanking = true;
+              const cross = ux * sz - uz * sx;
+              const side = cross > 1e-4 ? 1 : cross < -1e-4 ? -1 : (i & 1 ? 1 : -1);
+              const rotUx = (ux - uz * side) * Math.SQRT1_2;
+              const rotUz = (ux * side + uz) * Math.SQRT1_2;
+              const detourR = Math.max(
+                slotR + 0.5,
+                Math.min(horizDist, ring0DetourBase),
+              );
+              steerDx = px + rotUx * detourR - ex;
+              steerDz = pz + rotUz * detourR - ez;
+              steerDistSq = steerDx * steerDx + steerDz * steerDz;
+            }
+          }
+
+          if (
+            !isFlanking &&
+            myRing === 0 &&
+            slotDistSq <= slotArrivalSq &&
+            distSq > attackRangeSq
+          ) {
+            steerDx = dx;
+            steerDz = dz;
+            steerDistSq = horizDistSq;
+          }
+        } else if (isMelee && this.engaged[i] === 1 && distSq <= slotClaimSq) {
+          // Overflow unit when all 48 slots are occupied: hold at outer perimeter
+          if (horizDistSq > aiCfg.minTurnDistSq) {
+            const invH = 1 / Math.sqrt(horizDistSq);
+            const holdX = px - dx * invH * overflowHoldR;
+            const holdZ = pz - dz * invH * overflowHoldR;
+            steerDx = holdX - ex;
+            steerDz = holdZ - ez;
+            steerDistSq = steerDx * steerDx + steerDz * steerDz;
+          } else {
+            steerDx = 0;
+            steerDz = 0;
+            steerDistSq = 0;
+          }
+          isWaitingHold = true;
+        }
+
+        // Only allow Ring 0 attackers (once near their Ring 0 slot) or ranged units to enter STATE_ATTACK
+        let canAttack = false;
+        if (!isMelee) {
+          canAttack = distSq <= attackRangeSq;
+        } else if (myRing === 0) {
+          canAttack =
+            !isFlanking &&
+            slotDistSq <= ring0AttackSq &&
+            distSq <= attackRangeSq;
+        }
+
+        // --- State transition logic ---
         let nextState = curState;
         let restartAttack = false;
         let moved = false;
 
         if (curState === STATE_DANCE) {
-          if (distSq <= attackRangeSq) {
+          if (canAttack) {
             nextState = STATE_ATTACK;
-          } else if (distSq <= aggroSq) {
-            nextState = STATE_CHASE;
+          } else if (this.engaged[i] === 1) {
+            if (!isWaitingHold || isFlanking || steerDistSq > slotLeaveSq) {
+              nextState = STATE_CHASE;
+            } else if (horizDistSq > aiCfg.minTurnDistSq) {
+              const targetYaw = Math.atan2(dx, dz);
+              const newYaw = rotateTowards(rotY[i], targetYaw, turnStep);
+              if (newYaw !== rotY[i]) {
+                rotY[i] = newYaw;
+                this.mesh.markTransformDirty(i);
+              }
+            }
           }
         } else if (curState === STATE_CHASE) {
-          if (distSq > deaggroSq) {
+          if (this.engaged[i] === 0) {
             nextState = STATE_DANCE;
-          } else if (distSq <= attackRangeSq) {
+          } else if (canAttack) {
             nextState = STATE_ATTACK;
+          } else if (isWaitingHold && !isFlanking && steerDistSq <= slotArrivalSq) {
+            nextState = STATE_DANCE;
+            if (horizDistSq > aiCfg.minTurnDistSq) {
+              const targetYaw = Math.atan2(dx, dz);
+              const newYaw = rotateTowards(rotY[i], targetYaw, turnStep);
+              if (newYaw !== rotY[i]) {
+                rotY[i] = newYaw;
+                this.mesh.markTransformDirty(i);
+              }
+            }
+          } else if (steerDistSq > aiCfg.minTurnDistSq) {
+            const targetYaw = Math.atan2(steerDx, steerDz);
+            const newYaw = rotateTowards(rotY[i], targetYaw, turnStep);
+            if (newYaw !== rotY[i]) {
+              rotY[i] = newYaw;
+              this.mesh.markTransformDirty(i);
+            }
+
+            const steerDist = Math.sqrt(steerDistSq);
+            const step = Math.min(steerDist, aiCfg.chaseSpeed * safeDt);
+            const invDist = 1 / steerDist;
+            posX[i] = ex + steerDx * invDist * step;
+            posZ[i] = ez + steerDz * invDist * step;
+            moved = true;
           } else if (horizDistSq > aiCfg.minTurnDistSq) {
             const targetYaw = Math.atan2(dx, dz);
             const newYaw = rotateTowards(rotY[i], targetYaw, turnStep);
@@ -329,11 +612,6 @@ export class EnemySystem {
               rotY[i] = newYaw;
               this.mesh.markTransformDirty(i);
             }
-
-            const invDist = 1 / Math.sqrt(horizDistSq);
-            posX[i] += dx * invDist * aiCfg.chaseSpeed * safeDt;
-            posZ[i] += dz * invDist * aiCfg.chaseSpeed * safeDt;
-            moved = true;
           }
         } else {
           if (horizDistSq > aiCfg.minTurnDistSq) {
@@ -354,9 +632,11 @@ export class EnemySystem {
           }
 
           if (this.animProgress[i] >= aiCfg.attackCompleteThreshold) {
-            if (distSq <= attackRangeSq) {
+            if (canAttack) {
               restartAttack = true;
-            } else if (distSq > deaggroSq) {
+            } else if (this.engaged[i] === 0) {
+              nextState = STATE_DANCE;
+            } else if (isWaitingHold && !isFlanking && steerDistSq <= slotArrivalSq) {
               nextState = STATE_DANCE;
             } else {
               nextState = STATE_CHASE;
@@ -437,24 +717,30 @@ export class EnemySystem {
           );
         }
 
-        const newAiActive = this.state[i] !== STATE_DANCE || this.isTransitioning[i] === 1;
+        const newAiActive =
+          this.engaged[i] === 1 || this.isTransitioning[i] === 1;
         const oldAiActive = this.aiActiveFlag[i] === 1;
         if (newAiActive !== oldAiActive) {
           this.aiActiveFlag[i] = newAiActive ? 1 : 0;
           chunks.setAiActive(i, newAiActive ? 1 : -1);
         }
+
+
         const postState = this.state[i];
         if (postState === STATE_CHASE || postState === STATE_ATTACK) {
           if (!sepGridBuilt) {
             this.buildSeparationGrid(activeChunkCount, sepRadius, invSepCell, frameId);
             sepGridBuilt = true;
           }
+          const mySepSq = mySlot >= 0 ? slotSepRadiusSq : sepRadiusSq;
+          const mySep =
+            mySlot >= 0 ? ringCfg.slotSeparationRadius : sepRadius;
           let repX = 0;
           let repZ = 0;
-          const ex = posX[i];
-          const ez = posZ[i];
-          const cellX = Math.floor(ex * invSepCell);
-          const cellZ = Math.floor(ez * invSepCell);
+          const curX = posX[i];
+          const curZ = posZ[i];
+          const cellX = Math.floor(curX * invSepCell);
+          const cellZ = Math.floor(curZ * invSepCell);
           let checks = 0;
 
           for (let ox = -1; ox <= 1 && checks < maxSepChecks; ox++) {
@@ -467,13 +753,13 @@ export class EnemySystem {
               while (peer >= 0 && checks < maxSepChecks) {
                 if (peer !== i) {
                   checks++;
-                  const sdx = ex - posX[peer];
-                  const sdz = ez - posZ[peer];
+                  const sdx = curX - posX[peer];
+                  const sdz = curZ - posZ[peer];
                   const sdSq = sdx * sdx + sdz * sdz;
-                  if (sdSq < sepRadiusSq) {
+                  if (sdSq < mySepSq) {
                     if (sdSq > aiCfg.minSeparationDistSq) {
                       const sd = Math.sqrt(sdSq);
-                      const push = (sepRadius - sd) / sepRadius;
+                      const push = (mySep - sd) / mySep;
                       repX += (sdx / sd) * push;
                       repZ += (sdz / sd) * push;
                     } else {
@@ -491,8 +777,8 @@ export class EnemySystem {
           if (repX !== 0 || repZ !== 0) {
             const repLen = Math.sqrt(repX * repX + repZ * repZ);
             const scale = (Math.min(1, repLen) * maxSepStep) / repLen;
-            posX[i] = ex + repX * scale;
-            posZ[i] = ez + repZ * scale;
+            posX[i] = curX + repX * scale;
+            posZ[i] = curZ + repZ * scale;
             moved = true;
           }
         }
@@ -517,7 +803,7 @@ export class EnemySystem {
       }
     }
 
-    // --- 4. Process crossfade candidates (sorted by distance, nearest first) ---
+    // --- Process crossfade candidates (sorted by distance, nearest first) ---
     if (candidateCount > 0) {
       const capacity = this.mesh.poseBlender.rowCount;
 
@@ -576,7 +862,7 @@ export class EnemySystem {
           // Protective fallback: pool exhausted, hard-cut
           this.isTransitioning[idx] = 0;
           this.transitionProgress[idx] = 1;
-          if (curState === STATE_DANCE && this.aiActiveFlag[idx] === 1) {
+          if (this.engaged[idx] === 0 && this.aiActiveFlag[idx] === 1) {
             this.aiActiveFlag[idx] = 0;
             chunks.setAiActive(idx, -1);
           }
@@ -596,7 +882,7 @@ export class EnemySystem {
         const typeIdx = this.mesh.enemyType[idx];
         this.isTransitioning[idx] = 0;
         this.transitionProgress[idx] = 1;
-        if (this.state[idx] === STATE_DANCE && this.aiActiveFlag[idx] === 1) {
+        if (this.engaged[idx] === 0 && this.aiActiveFlag[idx] === 1) {
           this.aiActiveFlag[idx] = 0;
           chunks.setAiActive(idx, -1);
         }

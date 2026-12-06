@@ -187,6 +187,8 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
   private readonly _chunkBox = new THREE.Box3();
   private readonly _projScreenMatrix = new THREE.Matrix4();
   private readonly _frustum = new THREE.Frustum();
+  private readonly _camDir = new THREE.Vector3();
+  private lodScale = 1;
 
   private readonly candIdx: Int32Array[] = [];
   private readonly candDistSq: Float32Array[] = [];
@@ -734,12 +736,38 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
     this.impostorMaterial.dispose();
   }
 
-  public updateLods(camera: THREE.Camera): void {
+  public updateLods(
+    camera: THREE.Camera,
+    dt = 0,
+    crowdOccupancy = 0,
+  ): void {
     const cx = camera.position.x;
     const cy = camera.position.y;
     const cz = camera.position.z;
 
+    const adapt = LOD_CONFIG.adaptiveLod;
+    const occSpan = Math.max(1e-4, adapt.fullOccupancy - adapt.startOccupancy);
+    const occNorm = Math.max(
+      0,
+      Math.min(1, (crowdOccupancy - adapt.startOccupancy) / occSpan),
+    );
+    const targetLodScale = 1 - occNorm * (1 - adapt.minDistanceScale);
+    if (dt > 0) {
+      const blend = 1 - Math.exp(-adapt.smoothSpeed * dt);
+      this.lodScale += (targetLodScale - this.lodScale) * blend;
+    } else {
+      this.lodScale = targetLodScale;
+    }
+    const lodScaleSq = this.lodScale * this.lodScale;
+
     camera.updateMatrixWorld();
+    camera.getWorldDirection(this._camDir);
+    const fdx = this._camDir.x;
+    const fdy = this._camDir.y;
+    const fdz = this._camDir.z;
+    const nearKeepRadiusSq = adapt.nearKeepRadiusSq;
+    const nearConeCosSq = adapt.nearConeCos * adapt.nearConeCos;
+
     this._projScreenMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     this._frustum.setFromProjectionMatrix(
       this._projScreenMatrix,
@@ -749,7 +777,7 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
 
     const budgets = this.compactCapacity;
     const bgLod = this.bgLod;
-    const maxCompactDistSq = this.maxCompactDistSq;
+    const effectiveMaxCompactDistSq = this.maxCompactDistSq * lodScaleSq;
     const hysteresisFactor = Math.max(
       LOD_CONFIG.minHysteresisFactor,
       LOD_CONFIG.hysteresisFactor,
@@ -776,7 +804,7 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
       const chunkDistSq = this.chunks.distSqToChunk(c, cx, cz);
       const prevVisible = this.chunks.chunkVisible[c] === 1;
 
-      if (!inFrustum || chunkDistSq > maxCompactDistSq) {
+      if (!inFrustum || chunkDistSq > effectiveMaxCompactDistSq) {
         if (this.chunks.chunkCompactLodCount[c] > 0) {
           let i = head;
           while (i >= 0) {
@@ -826,18 +854,27 @@ export class SkinnedBatchedMeshLod extends THREE.Group {
       while (i >= 0) {
         const next = this.chunks.nextInChunk[i];
         const dx = this.posX[i] - cx;
-        const dy = this.posY[i] - cy;
+        const dy = this.posY[i] + 0.9 - cy;
         const dz = this.posZ[i] - cz;
         const distSq = dx * dx + dy * dy + dz * dz;
         const curLod = this.currentLod[i];
 
         let targetLod = bgLod;
-        const thresholds = this.lodDistSqByType[this.enemyType[i]];
-        for (let l = 0; l < thresholds.length; l++) {
-          const effDistSq = curLod <= l ? distSq * hysteresisFactor : distSq;
-          if (effDistSq <= thresholds[l]) {
-            targetLod = l;
-            break;
+        let behindCamera = false;
+        if (distSq > nearKeepRadiusSq) {
+          const dot = dx * fdx + dy * fdy + dz * fdz;
+          if (dot < 0 && dot * dot > nearConeCosSq * distSq) {
+            behindCamera = true;
+          }
+        }
+        if (!behindCamera) {
+          const thresholds = this.lodDistSqByType[this.enemyType[i]];
+          for (let l = 0; l < thresholds.length; l++) {
+            const effDistSq = curLod <= l ? distSq * hysteresisFactor : distSq;
+            if (effDistSq <= thresholds[l] * lodScaleSq) {
+              targetLod = l;
+              break;
+            }
           }
         }
 

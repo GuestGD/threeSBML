@@ -348,7 +348,11 @@ export class DemoApp {
 
       playerController.update(simDt);
       batchedMesh.advanceTime(simDt);
-      batchedMesh.updateLods(sceneHandle.camera);
+      batchedMesh.updateLods(
+        sceneHandle.camera,
+        simDt,
+        enemySystem.ringOccupancy,
+      );
       enemySystem.update(simDt, sceneHandle.camera.position);
       batchedMesh.syncRenderData();
       audioPool.update(simDt);

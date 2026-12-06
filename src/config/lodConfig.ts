@@ -33,6 +33,21 @@ export const LOD_CONFIG = {
   minHysteresisFactor: 0.05,
   /** Extra squared-distance margin beyond the furthest compact LOD threshold */
   compactDistMarginSq: 1,
+  /** Adaptive LOD compression & near behind-camera culling */
+  adaptiveLod: {
+    /** Minimum LOD distance multiplier when all 3 surround rings are occupied */
+    minDistanceScale: 0.45,
+    /** Ring occupancy ratio (0..1) where distance compression begins */
+    startOccupancy: 0.35,
+    /** Ring occupancy ratio (0..1) where distance reaches minDistanceScale */
+    fullOccupancy: 1.0,
+    /** Exponential smoothing speed (1/sec) to prevent LOD boundary popping */
+    smoothSpeed: 2.5,
+    /** Cos threshold behind camera to exclude near enemies from compact LOD budgets */
+    nearConeCos: -0.15,
+    /** Squared radius within which behind-camera enemies still keep compact LODs */
+    nearKeepRadiusSq: 4.0,
+  },
   /** Resource name prefixes used by SkinnedBatchedMeshLod */
   names: {
     compactInstanceTexPrefix: "compactInstanceDataLod",
