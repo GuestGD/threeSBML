@@ -104,14 +104,18 @@ export function createDemoScene(
 
   // Central vantage hill + distant hills merged into one draw call.
   const terrainHeight = hillField.sampleHeight;
-  const hillGeo = createHillsGeometry(hillField, groundSize);
-  const hillMat = groundMat.clone();
-  hillMat.polygonOffset = true;
-  hillMat.polygonOffsetFactor = groundMatCfg.hillPolygonOffsetFactor;
-  hillMat.polygonOffsetUnits = groundMatCfg.hillPolygonOffsetUnits;
-  const hillMesh = new THREE.Mesh(hillGeo, hillMat);
-  hillMesh.name = SCENE_CONFIG.names.hillMesh;
-  scene.add(hillMesh);
+  let hillGeo: THREE.BufferGeometry | null = null;
+  let hillMat: THREE.MeshStandardMaterial | null = null;
+  if (hillField.hills.length > 0) {
+    hillGeo = createHillsGeometry(hillField, groundSize);
+    hillMat = groundMat.clone();
+    hillMat.polygonOffset = true;
+    hillMat.polygonOffsetFactor = groundMatCfg.hillPolygonOffsetFactor;
+    hillMat.polygonOffsetUnits = groundMatCfg.hillPolygonOffsetUnits;
+    const hillMesh = new THREE.Mesh(hillGeo, hillMat);
+    hillMesh.name = SCENE_CONFIG.names.hillMesh;
+    scene.add(hillMesh);
+  }
 
   const resize = (w: number, h: number): void => {
     const safeH = Math.max(1, h);
@@ -128,8 +132,8 @@ export function createDemoScene(
     disposed = true;
     groundGeo.dispose();
     groundMat.dispose();
-    hillGeo.dispose();
-    hillMat.dispose();
+    hillGeo?.dispose();
+    hillMat?.dispose();
     hemiLight.dispose();
     dirLight.dispose();
     scene.environment = null;

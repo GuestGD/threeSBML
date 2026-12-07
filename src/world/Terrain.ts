@@ -57,11 +57,15 @@ export function createHillField(groundSize: number): HillField {
   const cellSize = Math.max(1, cfg.fieldSpacing);
   const invCellSize = 1 / cellSize;
 
+  const centerActive =
+    cfg.centerEnabled && cfg.centerHeight > 0 && cfg.centerRadius > 0;
+  const outerActive = cfg.outerEnabled && cfg.outerHeightScale > 0;
+
   const centralHill: HillShape = {
     centerX: cfg.centerX,
     centerZ: cfg.centerZ,
-    radius: cfg.centerRadius,
-    height: cfg.centerHeight,
+    radius: centerActive ? cfg.centerRadius : 0,
+    height: centerActive ? cfg.centerHeight : 0,
   };
 
   const maxCellExtent = cfg.jitterRadius + cfg.outerRadiusMax;
@@ -72,7 +76,7 @@ export function createHillField(groundSize: number): HillField {
   const gridDim = halfCells * 2 + 1;
   const cellData = new Float32Array(gridDim * gridDim * CELL_STRIDE);
   const hills: HillShape[] = [];
-  let maxHeight = centralHill.height;
+  let maxHeight = 0;
 
   for (let iz = -halfCells; iz <= halfCells; iz++) {
     for (let ix = -halfCells; ix <= halfCells; ix++) {
@@ -82,19 +86,22 @@ export function createHillField(groundSize: number): HillField {
       let h: number;
 
       if (ix === 0 && iz === 0) {
+        if (!centerActive) continue;
         cx = centralHill.centerX;
         cz = centralHill.centerZ;
         r = centralHill.radius;
         h = centralHill.height;
       } else {
+        if (!outerActive) continue;
         cx = ix * cellSize + (hashCell(ix, iz, 1) * 2 - 1) * cfg.jitterRadius;
         cz = iz * cellSize + (hashCell(ix, iz, 2) * 2 - 1) * cfg.jitterRadius;
         r =
           cfg.outerRadiusMin +
           hashCell(ix, iz, 3) * (cfg.outerRadiusMax - cfg.outerRadiusMin);
         h =
-          cfg.outerHeightMin +
-          hashCell(ix, iz, 4) * (cfg.outerHeightMax - cfg.outerHeightMin);
+          (cfg.outerHeightMin +
+            hashCell(ix, iz, 4) * (cfg.outerHeightMax - cfg.outerHeightMin)) *
+          cfg.outerHeightScale;
       }
 
       if (

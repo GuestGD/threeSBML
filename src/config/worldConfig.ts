@@ -17,6 +17,8 @@ export const GRID_CONFIG = {
   spacing: 3.2,
   /** Extra clearing beyond the central hill radius where enemies do not spawn */
   centralHillClearance: 2.0,
+  /** Spawn clearing around (0, 0) when the central hill is disabled or flat */
+  flatSpawnClearRadius: 10.0,
   /** Extra walkable ground margin around the enemy square (large enough for outer hills) */
   groundMargin: 96,
   /** Minimum margin between any hill outer edge and the ground edge */
@@ -31,22 +33,30 @@ export const GRID_CONFIG = {
   groundNormalScale: 1.2,
 } as const;
 
-
 export const HILL_CONFIG = {
-  /** Central hill at world origin (0, 0) where the player spawns */
-  centerX: 0,
-  centerZ: 0,
+  // --- Central hill (player spawn) ---
+  /** Set to false (or centerHeight: 0) to flatten the central spawn area */
+  centerEnabled: true,
   centerHeight: 10,
   centerRadius: 18,
-  /** Distance between distant hill cells across the map, in meters */
-  fieldSpacing: 72,
-  /** Deterministic bounds for outer hills (jitter + outerRadiusMax < fieldSpacing * 0.5 prevents overlap) */
-  outerRadiusMin: 13,
-  outerRadiusMax: 22,
+  centerX: 0,
+  centerZ: 0,
+
+  // --- Distant hills across the map ---
+  /** Set to false (or outerHeightScale: 0) to keep only the central hill */
+  outerEnabled: true,
+  /** Global height multiplier for all outer hills (e.g. 0 = flat, 1 = default, 1.5 = taller) */
+  outerHeightScale: 0.25,
   outerHeightMin: 6,
   outerHeightMax: 13,
+  outerRadiusMin: 13,
+  outerRadiusMax: 22,
+  /** Distance between distant hill cells across the map, in meters */
+  fieldSpacing: 72,
+  /** Deterministic bounds for outer hills (jitterRadius + outerRadiusMax < fieldSpacing * 0.5 prevents overlap) */
   jitterRadius: 11,
-  /** Radial mesh resolution per hill */
+
+  // --- Hill mesh tessellation ---
   segments: 48,
   rings: 20,
 } as const;
@@ -78,6 +88,9 @@ export const SCENE_CONFIG = {
 } as const;
 
 export function getDefaultCentralClearRadius(): number {
+  if (!HILL_CONFIG.centerEnabled || HILL_CONFIG.centerHeight <= 0) {
+    return GRID_CONFIG.flatSpawnClearRadius;
+  }
   return HILL_CONFIG.centerRadius + GRID_CONFIG.centralHillClearance;
 }
 
