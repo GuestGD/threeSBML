@@ -154,7 +154,7 @@ Optimization Techniques
     (max(64, 48 + 180 + 16)) of the shared boneTexture using row-aligned
     addUpdateRange uploads (matching Three.js r187's texSubImage2D constraint).
 
-6. O(active) AI, Tactical Surround Rings & Lazy Spatial Separation (EnemySystem)
+6. O(active) AI, Tactical Surround Rings & Lazy Spatial Separation (EnemySystem, SurroundRingAllocator, SpatialHashSeparation, SkinnedAnimationController)
 
   - O(active + wake) chunk traversal: instead of scanning all 1,681 chunks per
     frame, EnemySystem iterates chunks.activeAiChunks plus the small wake-radius
@@ -206,52 +206,101 @@ Controls & HUD
   - HUD: Real-time FPS, draw calls, triangles, enemy grid dimensions (cols ×
     rows), ground size, and per-LOD instance counts (LOD0 … LOD4).
 
+Reusable Modules (`src/core/`)
+
+Everything inside `src/core/` is **zero-config and project-agnostic** (no imports from `src/config/*` or demo code). You can copy individual subfolders directly into another Three.js (`r187+`, WebGL2) project:
+
+| Module | Copy these folders | What it gives you |
+| :--- | :--- | :--- |
+| **Batched Skinning** | `src/core/skinning/` | Bake `SkinnedMesh` clips into `RGBA32F` `boneTexture`, `BatchedSkinnedMaterial`, local-space `BonePoseBlender` |
+| **Impostor Baker & Shader** | `src/core/impostors/` + `skinning/` | GPU-baked mipmapped `DataArrayTexture` sprite atlas + billboard shader |
+| **LOD Crowd Renderer** | `src/core/lod/` + `skinning/` *(+ opt. `impostors/`)* | `SpatialChunkGrid`, budgeted `BatchedMesh` tiers, Quickselect, hysteresis, cone culling, external `TypedArray` buffer support |
+| **Clip Playback & Crossfade** | `src/core/playback/` + `lod/` + `skinning/` | `SkinnedAnimationController` with distance-prioritized crossfades |
+| **Crowd AI Math** | `src/core/crowd-ai/` *(zero dependencies, not even Three.js)* | `SpatialHashSeparation` (O(N) repulsion on `Float32Array`) + `SurroundRingAllocator` |
+| **Audio & Input** | `src/core/audio/`, `src/core/input/` | Pooled Web Audio SFX, `PlayerController`, `MobileControls`, `VirtualJoystick`, `TouchLookPad`, `MobileGate` |
+
+Quick Copy-Paste Examples
+
+**1. Crowd rendering + crossfades without demo AI or impostors:**
+```ts
+import { bakeCombinedAnimations } from "./core/skinning";
+import { SkinnedBatchedMeshLod } from "./core/lod";
+import { SkinnedAnimationController } from "./core/playback";
+
+const baked = bakeCombinedAnimations(
+  [{
+    id: "unit",
+    root: gltf.scene,
+    animations: gltf.animations,
+    targetHeight: 1.8,
+    clips: [
+      { name: "idle", aliases: ["idle"], loop: true },
+      { name: "run", aliases: ["run", "walk"], loop: true },
+    ],
+  }],
+  { fps: 30, dynamicRowCount: 128 },
+);
+
+const crowd = new SkinnedBatchedMeshLod({
+  maxInstances: 1000,
+  baked,
+  diffuseMap: myTextureOrArray,
+  tiers: [
+    { budget: 48, material: "standard", influences: 4, crossfade: true },
+    { budget: 256, material: "lambert", influences: 1, crossfade: false },
+  ],
+  lodDistancesByType: [[15, 60]],
+});
+scene.add(crowd);
+
+const anim = new SkinnedAnimationController(crowd, baked);
+crowd.spawnInstance(0, 0, 0, 0, 0);
+anim.initInstance(0, 0);
+crowd.primeRender(renderer);
+
+// Per frame:
+crowd.advanceTime(dt);
+crowd.updateLods(camera, dt);
+anim.updateAll(dt, camera.position);
+crowd.syncRenderData();
+```
+
+**2. Standalone O(N) separation on your own `Float32Array` coordinates:**
+```ts
+import { SpatialHashSeparation } from "./core/crowd-ai";
+
+const sep = new SpatialHashSeparation({ maxInstances: count, cellSize: 1.2 });
+sep.buildFromPositions(posX, posZ, count);
+for (let i = 0; i < count; i++) {
+  sep.applySeparation(i, posX, posZ, 1.2, maxSpeed * dt);
+}
+```
+
 Project Structure
 
 ├── .github/workflows/deploy.yml        # GitHub Actions build & Pages deployment
 ├── main.ts                             # Entry point
 ├── src/
-│   ├── DemoApp.ts                      # App lifecycle, render loop, bake & impostor atlas caching
-│   ├── config/
-│   │   ├── aiConfig.ts                 # AI_CONFIG: aggro/deaggro, surroundRings, separation hash
-│   │   ├── animationConfig.ts          # ANIMATION_CONFIG, shader constants & buffer strides
-│   │   ├── assetsConfig.ts             # DECODER_PATHS & SHARED_ASSETS paths
-│   │   ├── audioConfig.ts              # AUDIO_CONFIG: voice pool size, cooldown & randomization
-│   │   ├── controlsConfig.ts           # PLAYER_CONFIG & MOBILE_CONFIG
-│   │   ├── enemiesConfig.ts            # ENEMY_DEFS, ENEMIES_PER_TYPE_CONFIG & anim states
-│   │   ├── impostorConfig.ts           # IMPOSTOR_CONFIG: cell size, views, mipBias & alphaTest
-│   │   ├── lodConfig.ts                # LOD_CONFIG: chunk size, hysteresis, tier budgets & adaptiveLod
-│   │   ├── rendererConfig.ts           # RENDERER_CONFIG: WebGLRenderer, frustum, tone mapping & DPR caps
-│   │   ├── uiConfig.ts                 # UI_CONFIG: HUD intervals, formatting & localized strings
-│   │   ├── worldConfig.ts              # GRID_CONFIG, HILL_CONFIG, SCENE_CONFIG & grid math
-│   │   └── index.ts                    # Barrel re-exporting all config modules
+│   ├── core/                           # Reusable, project-agnostic modules (no demo/config imports)
+│   │   ├── index.ts                    # Barrel re-exporting all core modules
+│   │   ├── skinning/                   # SkeletonAnimationBaker, BonePoseBlender, BatchedSkinnedMaterial, constants
+│   │   ├── impostors/                  # ImpostorAtlasBaker, ImpostorMaterial
+│   │   ├── lod/                        # SkinnedBatchedMeshLod, SpatialChunkGrid, quickselect, lodDistances
+│   │   ├── playback/                   # SkinnedAnimationController
+│   │   ├── crowd-ai/                   # SpatialHashSeparation, SurroundRingAllocator
+│   │   ├── audio/                      # AudioPoolManager
+│   │   └── input/                      # PlayerController, MobileControls, VirtualJoystick, TouchLookPad, MobileGate, deviceInfo
+│   ├── DemoApp.ts                      # Demo app lifecycle, render loop, asset & bake wiring
+│   ├── config/                         # Demo-only configuration modules
 │   ├── loaders/
 │   │   └── AssetLoader.ts              # KTX2, Draco/GLTF, HDR & Web Audio loading + cleanup
-│   ├── animation/
-│   │   ├── SkeletonAnimationBaker.ts   # 30 FPS clip baking, 5-attr LOD prep, rest pose & bounds
-│   │   ├── BonePoseBlender.ts          # Local-space CPU crossfades (3x4 affine, dynamic pose pool)
-│   │   └── ImpostorAtlasBaker.ts       # Batched GPU bake → ACES/sRGB → mipmapped DataArrayTexture
-│   ├── materials/
-│   │   ├── BatchedSkinnedMaterial.ts   # Per-LOD shader specialization, 1-bone fast-path & vMapLayer
-│   │   └── ImpostorMaterial.ts         # GPU billboard & sampler2DArray frame/angle lookup shader
-│   ├── meshes/
-│   │   ├── SkinnedBatchedMeshLod.ts    # Compact LOD0..LOD3 BatchedMeshes + LOD4 InstancedMesh manager
-│   │   └── SpatialChunkGrid.ts         # 20×20 m intrusive grid, tight chunkMaxY & activeAiChunks list
 │   ├── systems/
-│   │   ├── EnemySystem.ts              # O(active) AI, 3×16 surround rings, flanking & lazy separation
-│   │   ├── PlayerController.ts         # First-person movement & pointer lock
-│   │   ├── MobileControls.ts           # Landscape/fullscreen gate & touch input routing
-│   │   └── deviceInfo.ts               # Touch / iOS / fullscreen capability detection
-│   ├── audio/
-│   │   └── AudioPoolManager.ts         # Pooled Web Audio attack SFX with cooldown throttling
+│   │   └── EnemySystem.ts              # Demo enemy state machine composing core/playback + core/crowd-ai
 │   ├── world/
 │   │   ├── SceneSetup.ts               # Lights, skybox, dynamic camera.far, ground & hill mesh
 │   │   └── Terrain.ts                  # Procedural hill shape & analytical smoothstep height sampler
 │   ├── ui/
-│   │   ├── DemoUi.ts                   # Startup configurator & runtime HUD (cached textContent)
-│   │   ├── MobileGate.ts               # Landscape / fullscreen blocker overlay
-│   │   ├── TouchLookPad.ts             # Right-half touch drag look area
-│   │   └── VirtualJoystick.ts          # Left analog thumbstick
+│   │   └── DemoUi.ts                   # Startup configurator & runtime HUD (cached textContent)
 │   ├── styles/
 │   │   └── demo.css                    # UI styles
 │   └── types.d.ts                      # Global type declarations
