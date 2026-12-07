@@ -3,9 +3,8 @@ import { RENDERER_CONFIG } from "../config/rendererConfig";
 import { GRID_CONFIG, SCENE_CONFIG } from "../config/worldConfig";
 import type { LoadedAssets } from "../loaders/AssetLoader";
 import {
-  createHillGeometry,
-  createTerrainHeightSampler,
-  type HillShape,
+  createHillsGeometry,
+  type HillField,
 } from "./Terrain";
 
 export interface DemoSceneHandle {
@@ -22,7 +21,7 @@ export function createDemoScene(
   renderer: THREE.WebGLRenderer,
   assets: LoadedAssets,
   groundSize: number,
-  hill: HillShape,
+  hillField: HillField,
 ): DemoSceneHandle {
   const scene = new THREE.Scene();
   scene.background = assets.skyboxHdr;
@@ -33,7 +32,11 @@ export function createDemoScene(
   const height = window.innerHeight;
   const farPlane = Math.max(
     RENDERER_CONFIG.far,
-    Math.ceil(groundSize * Math.SQRT2 + hill.height + RENDERER_CONFIG.farMargin),
+    Math.ceil(
+      groundSize * Math.SQRT2 +
+        hillField.maxHeight +
+        RENDERER_CONFIG.farMargin,
+    ),
   );
   const camera = new THREE.PerspectiveCamera(
     RENDERER_CONFIG.fov,
@@ -99,10 +102,9 @@ export function createDemoScene(
   );
   scene.add(groundMesh);
 
-  // Climbable vantage hill behind the player spawn. It shares the ground
-  // textures; polygon offset avoids z-fighting where both surfaces meet.
-  const terrainHeight = createTerrainHeightSampler(hill);
-  const hillGeo = createHillGeometry(hill, groundSize, terrainHeight);
+  // Central vantage hill + distant hills merged into one draw call.
+  const terrainHeight = hillField.sampleHeight;
+  const hillGeo = createHillsGeometry(hillField, groundSize);
   const hillMat = groundMat.clone();
   hillMat.polygonOffset = true;
   hillMat.polygonOffsetFactor = groundMatCfg.hillPolygonOffsetFactor;

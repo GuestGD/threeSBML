@@ -6,26 +6,20 @@ export interface GridDimensions {
   gridDepth: number;
 }
 
-export function computeEnemyGridDimensions(
-  enemiesPerType: number,
-  typeCount: number,
-  spacing: number,
-): GridDimensions {
-  const total = enemiesPerType * typeCount;
-  const groupsPerRow = Math.max(1, Math.round(Math.sqrt(total) / typeCount));
-  const cols = groupsPerRow * typeCount;
-  const rows = Math.ceil(total / cols);
-  const gridWidth = Math.max(0, (cols - 1) * spacing);
-  const gridDepth = Math.max(0, (rows - 1) * spacing);
-  return { cols, rows, groupsPerRow, gridWidth, gridDepth };
+export interface EnemyGridLayout extends GridDimensions {
+  posX: Float32Array;
+  posZ: Float32Array;
+  typeIndex: Uint8Array;
 }
 
 export const GRID_CONFIG = {
   /** Distance between neighboring enemies in meters */
   spacing: 3.2,
-  /** Extra walkable ground margin around the enemy square */
-  groundMargin: 58,
-  /** Minimum margin between the vantage hill outer edge and the ground edge */
+  /** Extra clearing beyond the central hill radius where enemies do not spawn */
+  centralHillClearance: 2.0,
+  /** Extra walkable ground margin around the enemy square (large enough for outer hills) */
+  groundMargin: 96,
+  /** Minimum margin between any hill outer edge and the ground edge */
   hillEdgeMargin: 4,
   /** Extra padding around the spawn grid for the spatial chunk bounds, in meters */
   chunkBoundsPadding: 128,
@@ -39,17 +33,22 @@ export const GRID_CONFIG = {
 
 
 export const HILL_CONFIG = {
-  /** X offset of the hill center, in meters */
+  /** Central hill at world origin (0, 0) where the player spawns */
   centerX: 0,
-  /** Height of the vantage hill behind the player spawn, in meters */
-  height: 10,
-  /** Base radius of the hill, in meters */
-  radius: 18,
-  /** Distance from the player spawn to the hill center, in meters */
-  distanceBehindSpawn: 24,
-  /** Radial mesh resolution of the hill */
-  segments: 96,
-  rings: 40,
+  centerZ: 0,
+  centerHeight: 10,
+  centerRadius: 18,
+  /** Distance between distant hill cells across the map, in meters */
+  fieldSpacing: 72,
+  /** Deterministic bounds for outer hills (jitter + outerRadiusMax < fieldSpacing * 0.5 prevents overlap) */
+  outerRadiusMin: 13,
+  outerRadiusMax: 22,
+  outerHeightMin: 6,
+  outerHeightMax: 13,
+  jitterRadius: 11,
+  /** Radial mesh resolution per hill */
+  segments: 48,
+  rings: 20,
 } as const;
 
 export const SCENE_CONFIG = {
@@ -77,3 +76,168 @@ export const SCENE_CONFIG = {
     hillMesh: "demoHill",
   },
 } as const;
+
+export function getDefaultCentralClearRadius(): number {
+  return HILL_CONFIG.centerRadius + GRID_CONFIG.centralHillClearance;
+}
+
+export function computeEnemyGridDimensions(
+  enemiesPerType: number,
+  typeCount: number,
+  spacing: number,
+  clearRadius = getDefaultCentralClearRadius(),
+): GridDimensions {
+  const total = enemiesPerType * typeCount;
+  if (total <= 0) {
+    return { cols: 0, rows: 0, groupsPerRow: 1, gridWidth: 0, gridDepth: 0 };
+  }
+
+  const clearSq = clearRadius * clearRadius;
+  let placed = 0;
+  let maxRing = 1;
+
+  for (let ring = 1; placed < total; ring++) {
+    maxRing = ring;
+    for (let i = -ring; i < ring; i++) {
+      // Top, right, bottom, left edges of Chebyshev ring
+      const edges: readonly [number, number][] = [
+        [i, -ring],
+        [ring, i],
+        [-i, ring],
+        [-ring, -i],
+      ];
+      for (let e = 0; e < 4; e++) {
+        const x = edges[e][0] * spacing;
+        const z = edges[e][1] * spacing;
+        if (x * x + z * z >= clearSq) {
+          placed++;
+        }
+      }
+    }
+  }
+
+  const side = maxRing * 2 + 1;
+  const gridWidth = Math.max(0, (side - 1) * spacing);
+  return {
+    cols: side,
+    rows: side,
+    groupsPerRow: Math.max(1, Math.round(side / Math.max(1, typeCount))),
+    gridWidth,
+    gridDepth: gridWidth,
+  };
+}
+
+export function buildEnemyGridLayout(
+  enemiesPerType: number,
+  typeCount: number,
+  spacing: number,
+  clearRadius = getDefaultCentralClearRadius(),
+): EnemyGridLayout {
+  const total = enemiesPerType * typeCount;
+  const posX = new Float32Array(total);
+  const posZ = new Float32Array(total);
+  const typeIndex = new Uint8Array(total);
+
+  if (total <= 0) {
+    return {
+      cols: 0,
+      rows: 0,
+      groupsPerRow: 1,
+      gridWidth: 0,
+      gridDepth: 0,
+      posX,
+      posZ,
+      typeIndex,
+    };
+  }
+
+  const clearSq = clearRadius * clearRadius;
+  const ringGx: number[] = [];
+  const ringGz: number[] = [];
+  let placed = 0;
+  let minGx = Infinity;
+  let maxGx = -Infinity;
+  let minGz = Infinity;
+  let maxGz = -Infinity;
+
+  const pushCell = (gx: number, gz: number): void => {
+    posX[placed] = gx * spacing;
+    posZ[placed] = gz * spacing;
+    typeIndex[placed] = placed % typeCount;
+    if (gx < minGx) minGx = gx;
+    if (gx > maxGx) maxGx = gx;
+    if (gz < minGz) minGz = gz;
+    if (gz > maxGz) maxGz = gz;
+    placed++;
+  };
+
+  for (let ring = 1; placed < total; ring++) {
+    ringGx.length = 0;
+    ringGz.length = 0;
+
+    // Walk perimeter clockwise so partial outer rings distribute evenly 360 deg
+    for (let gx = -ring; gx < ring; gx++) {
+      const x = gx * spacing;
+      const z = -ring * spacing;
+      if (x * x + z * z >= clearSq) {
+        ringGx.push(gx);
+        ringGz.push(-ring);
+      }
+    }
+    for (let gz = -ring; gz < ring; gz++) {
+      const x = ring * spacing;
+      const z = gz * spacing;
+      if (x * x + z * z >= clearSq) {
+        ringGx.push(ring);
+        ringGz.push(gz);
+      }
+    }
+    for (let gx = ring; gx > -ring; gx--) {
+      const x = gx * spacing;
+      const z = ring * spacing;
+      if (x * x + z * z >= clearSq) {
+        ringGx.push(gx);
+        ringGz.push(ring);
+      }
+    }
+    for (let gz = ring; gz > -ring; gz--) {
+      const x = -ring * spacing;
+      const z = gz * spacing;
+      if (x * x + z * z >= clearSq) {
+        ringGx.push(-ring);
+        ringGz.push(gz);
+      }
+    }
+
+    const validCount = ringGx.length;
+    if (validCount === 0) continue;
+
+    const remaining = total - placed;
+    if (validCount <= remaining) {
+      for (let i = 0; i < validCount; i++) {
+        pushCell(ringGx[i], ringGz[i]);
+      }
+    } else {
+      for (let k = 0; k < remaining; k++) {
+        const idx = Math.floor((k * validCount) / remaining);
+        pushCell(ringGx[idx], ringGz[idx]);
+      }
+    }
+  }
+
+  const cols = maxGx - minGx + 1;
+  const rows = maxGz - minGz + 1;
+  const gridWidth = Math.max(0, (cols - 1) * spacing);
+  const gridDepth = Math.max(0, (rows - 1) * spacing);
+
+  return {
+    cols,
+    rows,
+    groupsPerRow: Math.max(1, Math.round(cols / Math.max(1, typeCount))),
+    gridWidth,
+    gridDepth,
+    posX,
+    posZ,
+    typeIndex,
+  };
+}

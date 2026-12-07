@@ -15,7 +15,7 @@ import { UI_CONFIG } from "./config/uiConfig";
 import {
   GRID_CONFIG,
   SCENE_CONFIG,
-  computeEnemyGridDimensions,
+  buildEnemyGridLayout,
 } from "./config/worldConfig";
 import { AudioPoolManager } from "./core/audio";
 import {
@@ -39,7 +39,7 @@ import { loadAllDemoAssets, type LoadedAssets } from "./loaders/AssetLoader";
 import { EnemySystem } from "./systems/EnemySystem";
 import { DemoUi } from "./ui/DemoUi";
 import { createDemoScene, type DemoSceneHandle } from "./world/SceneSetup";
-import { computeGroundSize, createHillShape } from "./world/Terrain";
+import { computeGroundSize, createHillField } from "./world/Terrain";
 
 interface ActiveSession {
   sceneHandle: DemoSceneHandle;
@@ -312,19 +312,16 @@ export class DemoApp {
         this.cachedImpostorAtlas = impostorAtlas;
       }
 
-      const gridDims = computeEnemyGridDimensions(
+      const gridDims = buildEnemyGridLayout(
         enemiesPerType,
         ENEMY_DEFS.length,
         GRID_CONFIG.spacing,
       );
-      const playerSpawnZ =
-        gridDims.gridDepth * 0.5 + PLAYER_CONFIG.spawnPaddingFromGrid;
-      const hill = createHillShape(playerSpawnZ);
       const groundSize = computeGroundSize(
         gridDims.gridWidth,
         gridDims.gridDepth,
-        hill,
       );
+      const hillField = createHillField(groundSize);
 
       const totalEnemies = enemiesPerType * ENEMY_DEFS.length;
       const halfWorld = Math.max(
@@ -332,7 +329,6 @@ export class DemoApp {
           GRID_CONFIG.chunkBoundsPadding,
         groundSize * 0.5,
       );
-      const hillRadiusSq = hill.radius > 0 ? hill.radius * hill.radius : 0;
 
       const tiers: SkinnedLodTierConfig[] = LOD_CONFIG.tiers.map((t) => ({
         budget: this.device.isTouch ? t.mobileBudget : t.desktopBudget,
@@ -364,28 +360,14 @@ export class DemoApp {
           halfWorldSize: halfWorld,
           defaultMinY: LOD_CONFIG.chunkMinY,
           defaultMaxY: LOD_CONFIG.maxEnemyHeightMargin,
-          getChunkMaxY: (minX, maxX, minZ, maxZ) => {
-            if (hillRadiusSq <= 0) return LOD_CONFIG.maxEnemyHeightMargin;
-            const dx =
-              hill.centerX < minX
-                ? minX - hill.centerX
-                : hill.centerX > maxX
-                  ? hill.centerX - maxX
-                  : 0;
-            const dz =
-              hill.centerZ < minZ
-                ? minZ - hill.centerZ
-                : hill.centerZ > maxZ
-                  ? hill.centerZ - maxZ
-                  : 0;
-            const dSq = dx * dx + dz * dz;
-            if (dSq >= hillRadiusSq) return LOD_CONFIG.maxEnemyHeightMargin;
-            const t = 1 - Math.sqrt(dSq) / hill.radius;
-            return (
-              hill.height * t * t * (3 - 2 * t) +
-              LOD_CONFIG.maxEnemyHeightMargin
-            );
-          },
+          getChunkMaxY: (minX, maxX, minZ, maxZ) =>
+            hillField.getChunkMaxY(
+              minX,
+              maxX,
+              minZ,
+              maxZ,
+              LOD_CONFIG.maxEnemyHeightMargin,
+            ),
         },
         hysteresisFactor: LOD_CONFIG.hysteresisFactor,
         minHysteresisFactor: LOD_CONFIG.minHysteresisFactor,
@@ -401,23 +383,19 @@ export class DemoApp {
       });
       currentBatchedMesh = batchedMesh;
 
-      const halfCols = (gridDims.cols - 1) * 0.5;
-      const halfRows = (gridDims.rows - 1) * 0.5;
-      const typeCount = ENEMY_DEFS.length;
       for (let i = 0; i < totalEnemies; i++) {
-        const col = i % gridDims.cols;
-        const row = Math.floor(i / gridDims.cols);
-        const typeIdx = col % typeCount;
-        const x = (col - halfCols) * GRID_CONFIG.spacing;
-        const z = (row - halfRows) * GRID_CONFIG.spacing;
-        batchedMesh.spawnInstance(i, typeIdx, x, 0, z, 0);
+        const x = gridDims.posX[i];
+        const z = gridDims.posZ[i];
+        const y = hillField.sampleHeight(x, z);
+        const yaw = Math.atan2(-x, -z);
+        batchedMesh.spawnInstance(i, gridDims.typeIndex[i], x, y, z, yaw);
       }
 
       const sceneHandle = createDemoScene(
         this.renderer,
         assets,
         groundSize,
-        hill,
+        hillField,
       );
       currentSceneHandle = sceneHandle;
       sceneHandle.scene.add(batchedMesh);
@@ -428,7 +406,7 @@ export class DemoApp {
         {
           groundSize: sceneHandle.groundSize,
           spawnX: PLAYER_CONFIG.spawnX,
-          spawnZ: playerSpawnZ,
+          spawnZ: PLAYER_CONFIG.spawnZ,
           terrainHeight: sceneHandle.terrainHeight,
           pointerLockEnabled: !this.device.isTouch,
           eyeHeight: PLAYER_CONFIG.eyeHeight,
