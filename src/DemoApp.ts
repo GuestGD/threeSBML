@@ -1,43 +1,67 @@
 import * as THREE from "three";
 import { ANIMATION_CONFIG } from "./config/animationConfig";
-import { PLAYER_CONFIG } from "./config/controlsConfig";
-import { ENEMY_DEFS } from "./config/enemiesConfig";
+import { AUDIO_CONFIG } from "./config/audioConfig";
+import { MOBILE_CONFIG, PLAYER_CONFIG } from "./config/controlsConfig";
+import {
+  ANIM_STATE_LOOP,
+  ENEMY_ANIM_STATES,
+  ENEMY_DEFS,
+  type EnemyId,
+} from "./config/enemiesConfig";
+import { IMPOSTOR_CONFIG } from "./config/impostorConfig";
+import { LOD_CONFIG } from "./config/lodConfig";
 import { RENDERER_CONFIG } from "./config/rendererConfig";
 import { UI_CONFIG } from "./config/uiConfig";
-import { GRID_CONFIG, computeEnemyGridDimensions } from "./config/worldConfig";
-import { loadAllDemoAssets, type LoadedAssets } from "./loaders/AssetLoader";
 import {
-  bakeCombinedEnemyAnimations,
-  type CombinedBakedAnimations,
-} from "./animation/SkeletonAnimationBaker";
+  GRID_CONFIG,
+  SCENE_CONFIG,
+  computeEnemyGridDimensions,
+} from "./config/worldConfig";
+import { AudioPoolManager } from "./core/audio";
 import {
   bakeImpostorAtlas,
   type BakedImpostorAtlas,
-} from "./animation/ImpostorAtlasBaker";
-import { SkinnedBatchedMeshLod } from "./meshes/SkinnedBatchedMeshLod";
-import { createDemoScene, type DemoSceneHandle } from "./world/SceneSetup";
-import { PlayerController } from "./systems/PlayerController";
-import { AudioPoolManager } from "./audio/AudioPoolManager";
+} from "./core/impostors";
+import {
+  detectDevice,
+  MobileControls,
+  PlayerController,
+} from "./core/input";
+import {
+  SkinnedBatchedMeshLod,
+  type SkinnedLodTierConfig,
+} from "./core/lod";
+import {
+  bakeCombinedAnimations,
+  type CombinedBakedAnimations,
+} from "./core/skinning";
+import { loadAllDemoAssets, type LoadedAssets } from "./loaders/AssetLoader";
 import { EnemySystem } from "./systems/EnemySystem";
 import { DemoUi } from "./ui/DemoUi";
+import { createDemoScene, type DemoSceneHandle } from "./world/SceneSetup";
 import { computeGroundSize, createHillShape } from "./world/Terrain";
-import { detectDevice } from "./systems/deviceInfo";
-import { MobileControls } from "./systems/MobileControls";
 
 interface ActiveSession {
   sceneHandle: DemoSceneHandle;
   baked: CombinedBakedAnimations;
   batchedMesh: SkinnedBatchedMeshLod;
   playerController: PlayerController;
-  audioPool: AudioPoolManager;
+  audioPool: AudioPoolManager<EnemyId>;
   enemySystem: EnemySystem;
+  gridCols: number;
+  gridRows: number;
 }
 
 export class DemoApp {
   private readonly canvas: HTMLCanvasElement;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly ui: DemoUi;
-  private readonly device = detectDevice();
+  private readonly device = detectDevice({
+    coarsePointerMediaQuery: MOBILE_CONFIG.coarsePointerMediaQuery,
+    iosPattern: MOBILE_CONFIG.userAgentPatterns.ios,
+    mobilePattern: MOBILE_CONFIG.userAgentPatterns.mobile,
+    iPadDesktopPattern: MOBILE_CONFIG.userAgentPatterns.iPadDesktop,
+  });
   private mobileControls: MobileControls | null = null;
 
   private cachedAssets: LoadedAssets | null = null;
@@ -67,7 +91,6 @@ export class DemoApp {
       reversedDepthBuffer: RENDERER_CONFIG.reversedDepthBuffer,
       powerPreference: RENDERER_CONFIG.powerPreference,
     });
-    // Phones gain little from 2x DPR on a 300k-triangle scene; cap lower there.
     const maxPixelRatio = this.device.isTouch
       ? RENDERER_CONFIG.maxPixelRatioMobile
       : RENDERER_CONFIG.maxPixelRatioDesktop;
@@ -82,7 +105,6 @@ export class DemoApp {
       this.container,
       this.device.isTouch,
       (enemiesPerType) => {
-        // The tap/click is a user gesture: resume WebAudio and request fullscreen synchronously.
         const audioCtx =
           THREE.AudioContext.getContext() as unknown as globalThis.AudioContext;
         if (audioCtx && audioCtx.state === "suspended") {
@@ -104,9 +126,47 @@ export class DemoApp {
           onPauseChange: (paused) => this.setPaused(paused),
           onMove: (strafe, forward) =>
             this.session?.playerController.setTouchMove(strafe, forward),
-          onLook: (dx, dy) => this.session?.playerController.applyTouchLook(dx, dy),
+          onLook: (dx, dy) =>
+            this.session?.playerController.applyTouchLook(dx, dy),
         },
-        this.device,
+        {
+          device: this.device,
+          requireFullscreen: MOBILE_CONFIG.requireFullscreen,
+          fullscreenNavigationUI: MOBILE_CONFIG.fullscreenNavigationUI,
+          lockOrientation: MOBILE_CONFIG.lockOrientation,
+          portraitMediaQuery: MOBILE_CONFIG.portraitMediaQuery,
+          gate: {
+            strings: UI_CONFIG.strings.mobileGate,
+            classes: {
+              root: UI_CONFIG.classes.mobileGate,
+              card: UI_CONFIG.classes.mobileGateCard,
+              icon: UI_CONFIG.classes.mobileGateIcon,
+              title: UI_CONFIG.classes.mobileGateTitle,
+              text: UI_CONFIG.classes.mobileGateText,
+              hint: UI_CONFIG.classes.mobileGateHint,
+              rotating: UI_CONFIG.classes.mobileGateRotating,
+              hidden: UI_CONFIG.classes.hidden,
+            },
+          },
+          joystick: {
+            radius: MOBILE_CONFIG.joystickRadius,
+            knobRatio: MOBILE_CONFIG.joystickKnobRatio,
+            deadZone: MOBILE_CONFIG.joystickDeadZone,
+            classes: {
+              zone: UI_CONFIG.classes.joystickZone,
+              base: UI_CONFIG.classes.joystickBase,
+              knob: UI_CONFIG.classes.joystickKnob,
+              active: UI_CONFIG.classes.joystickActive,
+              hidden: UI_CONFIG.classes.hidden,
+            },
+          },
+          lookPad: {
+            classes: {
+              zone: UI_CONFIG.classes.lookZone,
+              hidden: UI_CONFIG.classes.hidden,
+            },
+          },
+        },
       );
     }
 
@@ -128,14 +188,14 @@ export class DemoApp {
 
   private syncHud(fps: number): void {
     if (!this.session) return;
-    const { batchedMesh, sceneHandle } = this.session;
+    const { batchedMesh, sceneHandle, gridCols, gridRows } = this.session;
     this.ui.updateHud({
       fps,
       calls: this.renderer.info.render.calls,
       triangles: this.renderer.info.render.triangles,
-      totalEnemies: batchedMesh.totalEnemies,
-      cols: batchedMesh.gridInfo.cols,
-      rows: batchedMesh.gridInfo.rows,
+      totalEnemies: batchedMesh.activeCount,
+      cols: gridCols,
+      rows: gridRows,
       groundSize: sceneHandle.groundSize,
       lodCounts: Array.from(batchedMesh.lodCounts),
     });
@@ -151,7 +211,7 @@ export class DemoApp {
     let currentBatchedMesh: SkinnedBatchedMeshLod | null = null;
     let currentSceneHandle: DemoSceneHandle | null = null;
     let currentPlayerController: PlayerController | null = null;
-    let currentAudioPool: AudioPoolManager | null = null;
+    let currentAudioPool: AudioPoolManager<EnemyId> | null = null;
 
     try {
       if (!this.cachedAssets) {
@@ -182,12 +242,39 @@ export class DemoApp {
         );
         if (token !== this.startToken || this.disposed) return;
 
-        baked = bakeCombinedEnemyAnimations(
-          ENEMY_DEFS,
-          assets.enemyGlbs,
-          ANIMATION_CONFIG.bakeFps,
-          ANIMATION_CONFIG.dynamicPoseRows,
-        );
+        const rigInputs = ENEMY_DEFS.map((def) => {
+          const gltf = assets.enemyGlbs.get(def.id);
+          if (!gltf || !gltf.scene) {
+            throw new Error(`[DemoApp] Missing GLTF for "${def.id}"`);
+          }
+          return {
+            id: def.id,
+            root: gltf.scene,
+            animations: gltf.animations ?? [],
+            texLayer: def.texLayer,
+            targetHeight: def.targetHeight,
+            clips: ENEMY_ANIM_STATES.map((state) => ({
+              name: state,
+              aliases: def.clipAliases[state],
+              loop: ANIM_STATE_LOOP[state],
+              speed: def.clipSpeeds[state],
+            })),
+          };
+        });
+
+        baked = bakeCombinedAnimations(rigInputs, {
+          fps: ANIMATION_CONFIG.bakeFps,
+          dynamicRowCount: ANIMATION_CONFIG.dynamicPoseRows,
+          lodInfluences: LOD_CONFIG.tiers.map((t) => t.influences),
+          jointScaleEpsilon: ANIMATION_CONFIG.jointScaleEpsilon,
+          lodMatrixCompareEpsilon: ANIMATION_CONFIG.lodMatrixCompareEpsilon,
+          minClipDurationSec: ANIMATION_CONFIG.minClipDurationSec,
+          minSourceHeightEpsilon: ANIMATION_CONFIG.minSourceHeightEpsilon,
+          skinWeightSumEpsilon: ANIMATION_CONFIG.skinWeightSumEpsilon,
+          boundsPaddingFactor: ANIMATION_CONFIG.boundsPaddingFactor,
+          translationTexelW: ANIMATION_CONFIG.translationTexelW,
+          boneTextureName: ANIMATION_CONFIG.boneTextureName,
+        });
         this.cachedBaked = baked;
         assets.releaseEnemyGlbs();
       }
@@ -201,11 +288,27 @@ export class DemoApp {
         );
         if (token !== this.startToken || this.disposed) return;
 
-        impostorAtlas = bakeImpostorAtlas(
-          this.renderer,
-          baked,
-          assets.enemiesDiffuseArray,
-        );
+        impostorAtlas = bakeImpostorAtlas(this.renderer, baked, {
+          diffuseMap: assets.enemiesDiffuseArray,
+          useMapArray: true,
+          cellSize: IMPOSTOR_CONFIG.cellSize,
+          maxAtlasSize: IMPOSTOR_CONFIG.maxAtlasSize,
+          azimuthCount: IMPOSTOR_CONFIG.azimuthCount,
+          elevationsDeg: IMPOSTOR_CONFIG.elevationsDeg,
+          framesPerClip: IMPOSTOR_CONFIG.framesPerState,
+          quadSizeFactor: IMPOSTOR_CONFIG.quadSizeFactor,
+          bakeCameraDistance: IMPOSTOR_CONFIG.bakeCameraDistance,
+          bakeCameraNear: IMPOSTOR_CONFIG.bakeCameraNear,
+          bakeCameraFar: IMPOSTOR_CONFIG.bakeCameraFar,
+          bakeSourceLod: IMPOSTOR_CONFIG.bakeSourceLod,
+          bakeClearColor: IMPOSTOR_CONFIG.bakeClearColor,
+          minPlaybackDurationSec: ANIMATION_CONFIG.minPlaybackDurationSec,
+          atlasTextureName: IMPOSTOR_CONFIG.names.atlasTexture,
+          lighting: {
+            hemiLight: SCENE_CONFIG.hemiLight,
+            dirLight: SCENE_CONFIG.dirLight,
+          },
+        });
         this.cachedImpostorAtlas = impostorAtlas;
       }
 
@@ -223,17 +326,92 @@ export class DemoApp {
         hill,
       );
 
-      const batchedMesh = new SkinnedBatchedMeshLod(
-        baked,
-        assets.enemiesDiffuseArray,
-        enemiesPerType,
-        GRID_CONFIG.spacing,
-        this.device.isTouch,
-        groundSize,
-        hill,
-        impostorAtlas,
+      const totalEnemies = enemiesPerType * ENEMY_DEFS.length;
+      const halfWorld = Math.max(
+        Math.max(gridDims.gridWidth, gridDims.gridDepth) * 0.5 +
+          GRID_CONFIG.chunkBoundsPadding,
+        groundSize * 0.5,
       );
+      const hillRadiusSq = hill.radius > 0 ? hill.radius * hill.radius : 0;
+
+      const tiers: SkinnedLodTierConfig[] = LOD_CONFIG.tiers.map((t) => ({
+        budget: this.device.isTouch ? t.mobileBudget : t.desktopBudget,
+        material: t.material,
+        influences: t.influences,
+        crossfade: t.crossfade,
+        color: t.color,
+        roughness: t.roughness,
+        metalness: t.metalness,
+        envMapIntensity: t.envMapIntensity,
+      }));
+
+      const batchedMesh = new SkinnedBatchedMeshLod({
+        maxInstances: totalEnemies,
+        baked,
+        tiers,
+        diffuseMap: assets.enemiesDiffuseArray,
+        useMapArray: true,
+        lodDistancesByType: ENEMY_DEFS.map((d) => d.lodDistances),
+        impostorAtlas,
+        impostorMaterialOptions: {
+          elevationSwitchDeg: IMPOSTOR_CONFIG.elevationSwitchDeg,
+          alphaTest: IMPOSTOR_CONFIG.alphaTest,
+          mipBias: IMPOSTOR_CONFIG.mipBias,
+          atlasTexelPad: IMPOSTOR_CONFIG.atlasTexelPad,
+        },
+        chunkGrid: {
+          chunkSize: LOD_CONFIG.chunkSize,
+          halfWorldSize: halfWorld,
+          defaultMinY: LOD_CONFIG.chunkMinY,
+          defaultMaxY: LOD_CONFIG.maxEnemyHeightMargin,
+          getChunkMaxY: (minX, maxX, minZ, maxZ) => {
+            if (hillRadiusSq <= 0) return LOD_CONFIG.maxEnemyHeightMargin;
+            const dx =
+              hill.centerX < minX
+                ? minX - hill.centerX
+                : hill.centerX > maxX
+                  ? hill.centerX - maxX
+                  : 0;
+            const dz =
+              hill.centerZ < minZ
+                ? minZ - hill.centerZ
+                : hill.centerZ > maxZ
+                  ? hill.centerZ - maxZ
+                  : 0;
+            const dSq = dx * dx + dz * dz;
+            if (dSq >= hillRadiusSq) return LOD_CONFIG.maxEnemyHeightMargin;
+            const t = 1 - Math.sqrt(dSq) / hill.radius;
+            return (
+              hill.height * t * t * (3 - 2 * t) +
+              LOD_CONFIG.maxEnemyHeightMargin
+            );
+          },
+        },
+        hysteresisFactor: LOD_CONFIG.hysteresisFactor,
+        minHysteresisFactor: LOD_CONFIG.minHysteresisFactor,
+        compactDistMarginSq: LOD_CONFIG.compactDistMarginSq,
+        maxFrameDt: ANIMATION_CONFIG.maxFrameDt,
+        minPlaybackDurationSec: ANIMATION_CONFIG.minPlaybackDurationSec,
+        adaptiveLod: LOD_CONFIG.adaptiveLod,
+        names: {
+          compactInstanceTexPrefix: LOD_CONFIG.names.compactInstanceTexPrefix,
+          batchedEnemyPrefix: LOD_CONFIG.names.batchedEnemyPrefix,
+          impostorMesh: IMPOSTOR_CONFIG.names.impostorMesh,
+        },
+      });
       currentBatchedMesh = batchedMesh;
+
+      const halfCols = (gridDims.cols - 1) * 0.5;
+      const halfRows = (gridDims.rows - 1) * 0.5;
+      const typeCount = ENEMY_DEFS.length;
+      for (let i = 0; i < totalEnemies; i++) {
+        const col = i % gridDims.cols;
+        const row = Math.floor(i / gridDims.cols);
+        const typeIdx = col % typeCount;
+        const x = (col - halfCols) * GRID_CONFIG.spacing;
+        const z = (row - halfRows) * GRID_CONFIG.spacing;
+        batchedMesh.spawnInstance(i, typeIdx, x, 0, z, 0);
+      }
 
       const sceneHandle = createDemoScene(
         this.renderer,
@@ -247,17 +425,40 @@ export class DemoApp {
       const playerController = new PlayerController(
         sceneHandle.camera,
         this.canvas,
-        sceneHandle.groundSize,
-        playerSpawnZ,
-        sceneHandle.terrainHeight,
-        !this.device.isTouch,
+        {
+          groundSize: sceneHandle.groundSize,
+          spawnX: PLAYER_CONFIG.spawnX,
+          spawnZ: playerSpawnZ,
+          terrainHeight: sceneHandle.terrainHeight,
+          pointerLockEnabled: !this.device.isTouch,
+          eyeHeight: PLAYER_CONFIG.eyeHeight,
+          walkSpeed: PLAYER_CONFIG.walkSpeed,
+          sprintSpeed: PLAYER_CONFIG.sprintSpeed,
+          mouseSensitivity: PLAYER_CONFIG.mouseSensitivity,
+          touchLookSensitivity: MOBILE_CONFIG.touchLookSensitivity,
+          initialPitch: PLAYER_CONFIG.initialPitch,
+          pitchClampMargin: PLAYER_CONFIG.pitchClampMargin,
+          boundaryPadding: PLAYER_CONFIG.boundaryPadding,
+          minHalfBound: PLAYER_CONFIG.minHalfBound,
+          cameraRotationOrder: RENDERER_CONFIG.cameraRotationOrder,
+          keys: PLAYER_CONFIG.keys,
+        },
       );
       currentPlayerController = playerController;
       playerController.setEnabled(!this.paused);
 
-      const audioPool = new AudioPoolManager(
+      const audioPool = new AudioPoolManager<EnemyId>(
         sceneHandle.camera,
         assets.attackSounds,
+        {
+          maxVoicesPerType: AUDIO_CONFIG.maxVoicesPerType,
+          minIntervalSec: AUDIO_CONFIG.minIntervalSec,
+          volume: AUDIO_CONFIG.volume,
+          playbackRateMin: AUDIO_CONFIG.playbackRateMin,
+          playbackRateRange: AUDIO_CONFIG.playbackRateRange,
+          voiceVolumeMin: AUDIO_CONFIG.voiceVolumeMin,
+          voiceVolumeRange: AUDIO_CONFIG.voiceVolumeRange,
+        },
       );
       currentAudioPool = audioPool;
       this.bindAudioUnlock(audioPool);
@@ -267,13 +468,11 @@ export class DemoApp {
         baked,
         audioPool,
         sceneHandle.terrainHeight,
+        ENEMY_DEFS,
       );
 
-      // Warm up shaders before entering the render loop
       batchedMesh.updateLodAndSync(sceneHandle.camera);
       this.renderer.compile(sceneHandle.scene, sceneHandle.camera);
-      // Upload the static bone rows and initial instance data once, so the
-      // per-frame partial uploads that follow never leave untouched data stale.
       batchedMesh.primeRender(this.renderer);
 
       this.session = {
@@ -283,6 +482,8 @@ export class DemoApp {
         playerController,
         audioPool,
         enemySystem,
+        gridCols: gridDims.cols,
+        gridRows: gridDims.rows,
       };
 
       this.ui.showHud();
@@ -314,7 +515,6 @@ export class DemoApp {
     this.frameCount = 0;
     this.fpsAccum = 0;
 
-    // If paused at loop start, render one frame and exit without scheduling RAF.
     if (this.paused && this.session) {
       this.renderer.render(
         this.session.sceneHandle.scene,
@@ -381,11 +581,7 @@ export class DemoApp {
     this.rafId = requestAnimationFrame(tick);
   }
 
-  /**
-   * Resumes the WebAudio context on the first in-game touch/click. Mobile
-   * browsers keep it suspended otherwise, silencing every attack sound.
-   */
-  private bindAudioUnlock(audioPool: AudioPoolManager): void {
+  private bindAudioUnlock(audioPool: AudioPoolManager<EnemyId>): void {
     this.unbindAudioUnlock();
     const unlock = (): void => {
       audioPool.unlock(() => {
@@ -408,10 +604,6 @@ export class DemoApp {
     this.audioUnlockBound = null;
   }
 
-  /**
-   * Freezes simulation while the mobile gate (rotate / fullscreen prompt) is
-   * on screen. Rendering continues so the frozen world stays visible.
-   */
   private setPaused(paused: boolean): void {
     if (this.paused === paused) return;
     this.paused = paused;
