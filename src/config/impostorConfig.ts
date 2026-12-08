@@ -1,4 +1,4 @@
-import type { EnemyAnimState } from "./enemiesConfig";
+import type { EnemyAnimState, EnemyId } from "./enemiesConfig";
 
 export const IMPOSTOR_CONFIG = {
   /** Pixel resolution of one sprite cell in the impostor atlas (cellSize × cellSize) */
@@ -13,10 +13,16 @@ export const IMPOSTOR_CONFIG = {
   elevationSwitchDeg: 15,
   /** Number of evenly sampled frames baked per animation state */
   framesPerState: {
-    dance: 12,
+    dance: 20,
     chase: 6,
     attack: 6,
   } as Readonly<Record<EnemyAnimState, number>>,
+  /** Playback speed multiplier per enemy type and animation state (impostors only) */
+  clipSpeeds: {
+    soldier: { dance: 1.2, chase: 1.0, attack: 1.0 },
+    mutant: { dance: 1.25, chase: 1.0, attack: 1.0 },
+    zombie: { dance: 2.0, chase: 1.0, attack: 1.0 },
+  } as Readonly<Record<EnemyId, Readonly<Record<EnemyAnimState, number>>>>,
   /** World-space quad size multiplier relative to enemy targetHeight (extra margin prevents mip bleed) */
   quadSizeFactor: 1.42,
   /** Orthographic baking camera distance and frustum depth */

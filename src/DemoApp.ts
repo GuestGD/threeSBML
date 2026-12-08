@@ -6,6 +6,7 @@ import {
   ANIM_STATE_LOOP,
   ENEMY_ANIM_STATES,
   ENEMY_DEFS,
+  type EnemyAnimState,
   type EnemyId,
 } from "./config/enemiesConfig";
 import { IMPOSTOR_CONFIG } from "./config/impostorConfig";
@@ -296,6 +297,15 @@ export class DemoApp {
           azimuthCount: IMPOSTOR_CONFIG.azimuthCount,
           elevationsDeg: IMPOSTOR_CONFIG.elevationsDeg,
           framesPerClip: IMPOSTOR_CONFIG.framesPerState,
+          clipSpeeds: (rigIndex, clip) => {
+            const def = ENEMY_DEFS[rigIndex];
+            if (!def) return 1;
+            return (
+              IMPOSTOR_CONFIG.clipSpeeds[def.id][
+                clip.name as EnemyAnimState
+              ] ?? 1
+            );
+          },
           quadSizeFactor: IMPOSTOR_CONFIG.quadSizeFactor,
           bakeCameraDistance: IMPOSTOR_CONFIG.bakeCameraDistance,
           bakeCameraNear: IMPOSTOR_CONFIG.bakeCameraNear,

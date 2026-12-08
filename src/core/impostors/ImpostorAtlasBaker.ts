@@ -37,6 +37,11 @@ export type FramesPerClipResolver =
   | Readonly<Record<string, number>>
   | ((rigIndex: number, clip: BakedClipInfo) => number);
 
+export type ClipSpeedResolver =
+  | number
+  | Readonly<Record<string, number>>
+  | ((rigIndex: number, clip: BakedClipInfo) => number);
+
 export interface BakeImpostorAtlasOptions {
   /** Diffuse map (Texture or Texture2DArray) used while baking character silhouettes. */
   readonly diffuseMap?: THREE.Texture;
@@ -48,6 +53,8 @@ export interface BakeImpostorAtlasOptions {
   /** Number of evenly sampled frames per clip (number, map by clip.name, or resolver). Default: 8. */
   readonly framesPerClip?: FramesPerClipResolver;
   readonly defaultFramesPerClip?: number;
+  /** Playback speed multiplier applied only to impostors (number, map by clip.name, or resolver). Default: 1. */
+  readonly clipSpeeds?: ClipSpeedResolver;
   readonly quadSizeFactor?: number;
   readonly rigBounds?: readonly (ImpostorRigBoundsOverride | undefined)[];
   readonly bakeCameraDistance?: number;
@@ -93,6 +100,18 @@ function resolveFramesForClip(
     return Math.max(1, Math.floor(resolver[clip.name]));
   }
   return Math.max(1, Math.floor(fallback));
+}
+
+function resolveSpeedForClip(
+  resolver: ClipSpeedResolver | undefined,
+  rigIndex: number,
+  clip: BakedClipInfo,
+): number {
+  let raw = 1;
+  if (typeof resolver === "number") raw = resolver;
+  else if (typeof resolver === "function") raw = resolver(rigIndex, clip);
+  else if (resolver && clip.name in resolver) raw = resolver[clip.name];
+  return Number.isFinite(raw) && raw > 0 ? raw : 1;
 }
 
 export function bakeImpostorAtlas(
@@ -239,9 +258,13 @@ export function bakeImpostorAtlas(
       clipStartLayers[descIdx] = runningLayer;
       clipFrameCounts[descIdx] = impFrames;
 
+      const impSpeed = resolveSpeedForClip(options.clipSpeeds, t, clip);
       impostorClipDesc[o + 0] = runningLayer;
       impostorClipDesc[o + 1] = impFrames;
-      impostorClipDesc[o + 2] = Math.max(clip.duration, minPlaybackDurationSec);
+      impostorClipDesc[o + 2] = Math.max(
+        clip.duration / impSpeed,
+        minPlaybackDurationSec,
+      );
       impostorClipDesc[o + 3] = clip.loop ? 1 : 0;
       runningLayer += impFrames;
     }
