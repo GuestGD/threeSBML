@@ -31,7 +31,7 @@ The core idea is to **keep per-frame CPU and GPU work proportional to what is cl
    6. renderer.render()               ──▶ 4 compact BatchedMesh tiers (LOD0..LOD3) + 1 InstancedMesh (LOD4)
 ```
 
-5-Tier LOD Pyramid
+## 5-Tier LOD Pyramid
 
 | Tier     | Distance (default)  | Budget (Desktop / Mobile) | Material & Shading                                       | Bones / Vertex     | Crossfade | Mesh / Backing                           |
 | :------- | :------------------ | :------------------------ | :------------------------------------------------------- | :----------------: | :-------: | :--------------------------------------- |
@@ -41,7 +41,7 @@ The core idea is to **keep per-frame CPU and GPU work proportional to what is cl
 | **LOD3** | → 90 m              | 1200 / 400                | `MeshLambertMaterial` (`SKIN_INFLUENCES == 1` fast-path) | 1                  | No        | Compact `THREE.BatchedMesh`              |
 | **LOD4** | 90 m+ (or overflow) | Unbounded                 | `ShaderMaterial` (`sampler2DArray` mipmapped impostor)   | 0 (billboard quad) | No        | `InstancedBufferGeometry` (2 tris/enemy) |
 
-Optimization Techniques
+## Optimization Techniques
 
 1. Spatial Chunk Grid & Tight Bounds (SpatialChunkGrid)
 
@@ -193,7 +193,7 @@ Optimization Techniques
     halts requestAnimationFrame behind the mobile landscape/fullscreen gate and
     updates cached textContent nodes.
 
-Controls & HUD
+## Controls & HUD
 
   - Desktop: Click scene to lock pointer for first-person look, WASD / Arrow
     keys to move, Shift to sprint, Esc to unlock.
@@ -206,7 +206,7 @@ Controls & HUD
   - HUD: Real-time FPS, draw calls, triangles, enemy grid dimensions (cols ×
     rows), ground size, and per-LOD instance counts (LOD0 … LOD4).
 
-Reusable Modules (`src/core/`)
+## Reusable Modules (`src/core/`)
 
 Everything inside `src/core/` is **zero-config and project-agnostic** (no imports from `src/config/*` or demo code). You can copy individual subfolders directly into another Three.js (`r187+`, WebGL2) project:
 
@@ -219,7 +219,7 @@ Everything inside `src/core/` is **zero-config and project-agnostic** (no import
 | **Crowd AI Math** | `src/core/crowd-ai/` *(zero dependencies, not even Three.js)* | `SpatialHashSeparation` (O(N) repulsion on `Float32Array`) + `SurroundRingAllocator` |
 | **Audio & Input** | `src/core/audio/`, `src/core/input/` | Pooled Web Audio SFX, `PlayerController`, `MobileControls`, `VirtualJoystick`, `TouchLookPad`, `MobileGate` |
 
-Quick Copy-Paste Examples
+### Quick Copy-Paste Examples
 
 **1. Crowd rendering + crossfades without demo AI or impostors:**
 ```ts
@@ -276,8 +276,9 @@ for (let i = 0; i < count; i++) {
 }
 ```
 
-Project Structure
+## Project Structure
 
+```text
 ├── .github/workflows/deploy.yml        # GitHub Actions build & Pages deployment
 ├── main.ts                             # Entry point
 ├── src/
@@ -298,41 +299,43 @@ Project Structure
 │   │   └── EnemySystem.ts              # Demo enemy state machine composing core/playback + core/crowd-ai
 │   ├── world/
 │   │   ├── SceneSetup.ts               # Lights, skybox, dynamic camera.far, ground & hill mesh
-│   │   └── Terrain.ts                  # Procedural hill shape & analytical smoothstep height sampler
+│   │   └── Terrain.ts                  # Procedural terrain heightfield & merged hill geometry
 │   ├── ui/
 │   │   └── DemoUi.ts                   # Startup configurator & runtime HUD (cached textContent)
 │   ├── styles/
 │   │   └── demo.css                    # UI styles
 │   └── types.d.ts                      # Global type declarations
+```
 
-Getting Started
+## Getting Started
 
-Prerequisites
+### Prerequisites
 
-  - Node.js (v20+ or v24 recommended)
-  - npm
+- Node.js (v20+ or v24 recommended)
+- npm
 
-Install & Run Locally
+### Install & Run Locally
 
+```bash
 npm install
 npx vite
+```
 
-Typecheck & Production Build
+### Typecheck & Production Build
 
+```bash
 npm run typecheck
 npm run build
+```
 
-Deployment
+## Deployment
 
-Deployment to GitHub Pages is automated via .github/workflows/deploy.yml on
-every push to main (or manually via workflow_dispatch):
+Deployment to GitHub Pages is automated via `.github/workflows/deploy.yml` on every push to `main` (or manually via `workflow_dispatch`):
 
-1.  Enable GitHub Actions as the source under Settings → Pages in your
-    repository.
-2.  Push to main — the workflow runs npm run typecheck, builds with the correct
-    --base path, and publishes ./dist.
+1. Enable GitHub Actions as the source under **Settings → Pages** in your repository.
+2. Push to `main` — the workflow runs `npm run typecheck`, builds with the correct `--base` path, and publishes `./dist`.
 
-Tech Stack
+## Tech Stack
 
 | Dependency | Version  |
 | ---------- | -------- |
